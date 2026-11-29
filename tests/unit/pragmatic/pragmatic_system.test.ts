@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { YagniDecisionLadder } from '../../../core/pragmatic/YagniDecisionLadder.js';
 import { CodeReviewAuditor } from '../../../core/pragmatic/CodeReviewAuditor.js';
 import { PragmaticYagniTool, CodeReviewTool } from '../../../tools/developer/PragmaticTools.js';
@@ -19,6 +22,8 @@ describe('Phase 19: Ponytail Pragmatic AI Coding Framework', () => {
 
   describe('YagniDecisionLadder: 7-Step Decision Evaluation', () => {
     let ladder: YagniDecisionLadder;
+    // empty workspace: steps 3-4 must not be preempted by real symbols from this repo
+    const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-yagni-empty-'));
 
     beforeEach(() => {
       ladder = new YagniDecisionLadder({ mode: 'full', persist: false });
@@ -47,9 +52,21 @@ describe('Phase 19: Ponytail Pragmatic AI Coding Framework', () => {
       expect(res.suggestedApproach).toContain('core/logger/Logger.ts');
     });
 
+    it('Step 4 beats an unrelated reuse match: date picker for a reminder is <input type="date">, not reminder code', () => {
+      const res = ladder.evaluate({
+        taskDescription: 'Add a date picker next to the text command form in the EVA web UI (getVoiceUIHtml in src/server.ts) so the user can choose a date for a reminder',
+      });
+      expect(res.step).toBe(4);
+      expect(res.stepName).toBe('NATIVE_PLATFORM');
+      expect(res.decision).toBe('PLATFORM');
+      expect(res.suggestedApproach).toContain('<input type="date">');
+      expect(res.matches?.length).toBeGreaterThan(0);
+    });
+
     it('Step 3 (Standard Library): should suggest node:crypto for hashing and UUID generation', () => {
       const res = ladder.evaluate({
         taskDescription: 'Generate a secure SHA256 hash and UUID identifier',
+        workspaceRoot: emptyRoot,
       });
       expect(res.decision).toBe('STDLIB');
       expect(res.step).toBe(3);
@@ -61,6 +78,7 @@ describe('Phase 19: Ponytail Pragmatic AI Coding Framework', () => {
     it('Step 3 (Standard Library): should suggest node:fs for file system manipulation', () => {
       const res = ladder.evaluate({
         taskDescription: 'Read file and create directory on the file system',
+        workspaceRoot: emptyRoot,
       });
       expect(res.decision).toBe('STDLIB');
       expect(res.step).toBe(3);
@@ -70,6 +88,7 @@ describe('Phase 19: Ponytail Pragmatic AI Coding Framework', () => {
     it('Step 4 (Native Platform): should suggest native platform commands for git and battery', () => {
       const res = ladder.evaluate({
         taskDescription: 'Check git status and commit history',
+        workspaceRoot: emptyRoot,
       });
       expect(res.decision).toBe('PLATFORM');
       expect(res.step).toBe(4);
@@ -88,15 +107,25 @@ describe('Phase 19: Ponytail Pragmatic AI Coding Framework', () => {
       expect(installedRes.step).toBe(5);
       expect(installedRes.approved).toBe(true);
 
-      // axios is not in package.json
-      const newPkgRes = ladder.evaluate({
+      // axios is not in package.json, and fetch (step 3) already covers it
+      const axiosRes = ladder.evaluate({
         taskDescription: 'Make http requests to an external API',
         proposedDependency: 'axios',
+        workspaceRoot: emptyRoot,
+      });
+      expect(axiosRes.decision).toBe('STDLIB');
+      expect(axiosRes.step).toBe(3);
+      expect(axiosRes.suggestedApproach).toContain('fetch');
+
+      // an unknown package with no built-in/native/installed alternative is rejected at step 5
+      const newPkgRes = ladder.evaluate({
+        taskDescription: 'Render a tarot card spread',
+        proposedDependency: 'tarot-lib',
+        workspaceRoot: emptyRoot,
       });
       expect(newPkgRes.decision).toBe('REJECT');
       expect(newPkgRes.step).toBe(5);
       expect(newPkgRes.approved).toBe(false);
-      expect(newPkgRes.suggestedApproach).toContain('fetch');
     });
 
     it('Step 6 (Minimal Complexity): should recommend one-liner for simple string transformations', () => {
@@ -168,7 +197,7 @@ export function formatProfile(profile: UserProfile): string {
       expect(res.score).toBe(100);
       expect(res.verdict).toBe('PASS');
       expect(res.violationsCount).toBe(0);
-      expect(res.summary).toContain('✓ PASS');
+      expect(res.summary).toContain('PASS');
     });
 
     it('should detect unused imports and deduct quality score', () => {

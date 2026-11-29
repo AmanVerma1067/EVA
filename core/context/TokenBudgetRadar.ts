@@ -1,53 +1,13 @@
 /**
  * EVA Token Budget Radar & Provider Limit Tracking Engine
  * Conforms to Section 4 of EVA Master Architecture Spec (Phase 18)
- * Tracks real-time token utilization, cost estimation, Claude Code rate limit radar,
+ * Tracks token utilization as REPORTED by the model/tool (no estimates), Claude Code rate limit radar,
  * and renders CLI visual progress gauges.
  */
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { EvaHomeManager } from '../distribution/EvaHomeManager.js';
-
-export interface ModelPricing {
-  modelId: string;
-  inputCostPerMillion: number;
-  outputCostPerMillion: number;
-  cachedReadCostPerMillion: number;
-}
-
-export const STANDARD_PRICING: Record<string, ModelPricing> = {
-  'claude-3-5-sonnet': {
-    modelId: 'claude-3-5-sonnet',
-    inputCostPerMillion: 3.0,
-    outputCostPerMillion: 15.0,
-    cachedReadCostPerMillion: 0.3,
-  },
-  'claude-3-5-haiku': {
-    modelId: 'claude-3-5-haiku',
-    inputCostPerMillion: 1.0,
-    outputCostPerMillion: 5.0,
-    cachedReadCostPerMillion: 0.1,
-  },
-  'gpt-4o': {
-    modelId: 'gpt-4o',
-    inputCostPerMillion: 2.5,
-    outputCostPerMillion: 10.0,
-    cachedReadCostPerMillion: 1.25,
-  },
-  'gpt-4o-mini': {
-    modelId: 'gpt-4o-mini',
-    inputCostPerMillion: 0.15,
-    outputCostPerMillion: 0.6,
-    cachedReadCostPerMillion: 0.075,
-  },
-  'ollama-local': {
-    modelId: 'ollama-local',
-    inputCostPerMillion: 0.0,
-    outputCostPerMillion: 0.0,
-    cachedReadCostPerMillion: 0.0,
-  },
-};
 
 export interface TokenUsageRecord {
   timestamp: string;
@@ -57,6 +17,8 @@ export interface TokenUsageRecord {
   outputTokens: number;
   cachedTokens: number;
   costUsd: number;
+  cacheWriteTokens?: number;
+  durationMs?: number;
 }
 
 export interface BudgetConfig {
@@ -113,47 +75,45 @@ export class TokenBudgetRadar {
   }
 
   /**
-   * Records a token usage event from a model completion or agent step
+   * Records a usage event exactly as reported by the model/tool (Claude Code usage + total_cost_usd,
+   * Ollama prompt_eval_count/eval_count with cost 0). Cache read/write tokens count toward the session total.
    */
-  public recordUsage(params: {
+  public recordRealUsage(params: {
     model?: string;
     inputTokens: number;
     outputTokens: number;
-    cachedTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    costUsd: number;
+    durationMs?: number;
     taskId?: string;
-  }): { costUsd: number; isWarning: boolean; isExceeded: boolean } {
-    const model = params.model ?? 'claude-3-5-sonnet';
-    const cachedTokens = params.cachedTokens ?? 0;
-    const pricing = STANDARD_PRICING[model] ?? STANDARD_PRICING['claude-3-5-sonnet'];
-
-    const costUsd =
-      (params.inputTokens / 1_000_000) * pricing.inputCostPerMillion +
-      (params.outputTokens / 1_000_000) * pricing.outputCostPerMillion +
-      (cachedTokens / 1_000_000) * pricing.cachedReadCostPerMillion;
-
+  }): TokenUsageRecord {
+    const model = params.model ?? 'unknown';
+    const read = params.cacheReadTokens ?? 0;
+    const write = params.cacheWriteTokens ?? 0;
+    const costUsd = params.costUsd;
     this.sessionInputTokens += params.inputTokens;
     this.sessionOutputTokens += params.outputTokens;
-    this.sessionCachedTokens += cachedTokens;
+    this.sessionCachedTokens += read + write;
     this.sessionCostUsd += costUsd;
-
     const record: TokenUsageRecord = {
       timestamp: new Date().toISOString(),
       taskId: params.taskId,
       model,
       inputTokens: params.inputTokens,
       outputTokens: params.outputTokens,
-      cachedTokens,
+      cachedTokens: read,
+      cacheWriteTokens: write,
       costUsd: Math.round(costUsd * 10000) / 10000,
+      durationMs: params.durationMs,
     };
-
     this.records.push(record);
     this.saveState();
+    return record;
+  }
 
-    const totalUsed = this.getTotalTokens();
-    const isWarning = totalUsed >= (this.budgetConfig.dailyTokenLimit * this.budgetConfig.warningThresholdPercentage) / 100;
-    const isExceeded = totalUsed >= this.budgetConfig.dailyTokenLimit || this.sessionCostUsd >= this.budgetConfig.dailyCostLimitUsd;
-
-    return { costUsd, isWarning, isExceeded };
+  public getRecords(): TokenUsageRecord[] {
+    return [...this.records];
   }
 
   public getTotalTokens(): number {
@@ -227,7 +187,7 @@ export class TokenBudgetRadar {
     const bar = '█'.repeat(filled) + '░'.repeat(empty);
     const pct = Math.round(ratio * 100);
 
-    return `[${bar}] ${pct}% (${total.toLocaleString()} / ${limit.toLocaleString()} tokens | $${this.getSessionCostUsd().toFixed(4)} USD)`;
+    return `[${bar}] ${pct}% (${total.toLocaleString()} / ${limit.toLocaleString()} tokens | $${this.getSessionCostUsd().toFixed(4)} reported)`;
   }
 
   /**
@@ -277,21 +237,20 @@ export class TokenBudgetRadar {
   private loadState(): void {
     try {
       const p = this.getStateFilePath();
-      if (fs.existsSync(p)) {
-        const raw = fs.readFileSync(p, 'utf-8');
-        const parsed = JSON.parse(raw);
-        this.sessionInputTokens = parsed.sessionInputTokens ?? 0;
-        this.sessionOutputTokens = parsed.sessionOutputTokens ?? 0;
-        this.sessionCachedTokens = parsed.sessionCachedTokens ?? 0;
-        this.sessionCostUsd = parsed.sessionCostUsd ?? 0;
-        if (parsed.budgetConfig) {
-          this.budgetConfig = { ...this.budgetConfig, ...parsed.budgetConfig };
-        }
-        if (Array.isArray(parsed.records)) {
-          this.records = parsed.records.slice(-100);
-        }
-      }
+      if (!fs.existsSync(p)) return;
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf-8'));
+      if (parsed.budgetConfig) this.budgetConfig = { ...this.budgetConfig, ...parsed.budgetConfig };
+      // Older state files (no schema 2) hold estimate-based totals: keep only the budget config from them.
+      if (parsed.schema === 2) this.restoreUsage(parsed);
     } catch {}
+  }
+
+  private restoreUsage(parsed: Record<string, any>): void {
+    this.sessionInputTokens = parsed.sessionInputTokens ?? 0;
+    this.sessionOutputTokens = parsed.sessionOutputTokens ?? 0;
+    this.sessionCachedTokens = parsed.sessionCachedTokens ?? 0;
+    this.sessionCostUsd = parsed.sessionCostUsd ?? 0;
+    if (Array.isArray(parsed.records)) this.records = parsed.records.slice(-100);
   }
 
   private saveState(): void {
@@ -299,6 +258,7 @@ export class TokenBudgetRadar {
     try {
       const p = this.getStateFilePath();
       const payload = {
+        schema: 2, // 2 = reported usage only (no estimates)
         sessionInputTokens: this.sessionInputTokens,
         sessionOutputTokens: this.sessionOutputTokens,
         sessionCachedTokens: this.sessionCachedTokens,

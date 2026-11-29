@@ -32,7 +32,7 @@ export class MouseClickTool implements ToolContract<MouseClickInput, MouseClickO
   public readonly name = 'mouse.click';
   public readonly version = '1.0.0';
   public readonly description = 'Clicks the mouse at specified desktop coordinates or current position';
-  public readonly riskLevel: RiskLevel = 'NORMAL';
+  public readonly riskLevel: RiskLevel = 'SENSITIVE';
   public readonly timeoutMs = 8000;
   public readonly inputSchema = MouseClickInputSchema;
   public readonly outputSchema = MouseClickOutputSchema;

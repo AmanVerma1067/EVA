@@ -6,14 +6,8 @@
 import { ToolRegistry } from './ToolRegistry.js';
 import { PolicyEngine } from '../../security/policy/PolicyEngine.js';
 import { AuditLogger } from '../../security/audit/AuditLogger.js';
+import { capabilityForTool, type CapabilityPermissions } from '../../security/permissions/CapabilityPermissions.js';
 import { ToolResult, VerificationResult, ExecutionContext } from './ToolContract.js';
-import {
-  ValidationError,
-  PolicyViolationError,
-  HumanApprovalRequiredError,
-  TimeoutError,
-  ToolExecutionError,
-} from '../errors/EvaError.js';
 
 export interface ToolDispatchInput {
   toolName: string;
@@ -43,17 +37,25 @@ export interface ToolDispatchOutput<T = unknown> {
 
 export class ToolRouter {
   private registry: ToolRegistry;
+
+  public getRegistry(): ToolRegistry {
+    return this.registry;
+  }
   private policyEngine: PolicyEngine;
   private auditLogger: AuditLogger;
+  private permissions?: Pick<CapabilityPermissions, 'check'>;
 
   constructor(options: {
     registry: ToolRegistry;
     policyEngine: PolicyEngine;
     auditLogger: AuditLogger;
+    /** Capability gates (`eva permissions`). Optional so unit tests can build a bare router. */
+    permissions?: Pick<CapabilityPermissions, 'check'>;
   }) {
     this.registry = options.registry;
     this.policyEngine = options.policyEngine;
     this.auditLogger = options.auditLogger;
+    this.permissions = options.permissions;
   }
 
   public async dispatch<T = unknown>(input: ToolDispatchInput): Promise<ToolDispatchOutput<T>> {
@@ -123,6 +125,29 @@ export class ToolRouter {
     }
 
     const validatedParams = schemaValidation.data;
+
+    // 3b. Capability gate: a capability the user explicitly denied or revoked (`eva permissions`) blocks the
+    // tool outright. Undecided capabilities fall through to the risk-tier policy and approval below.
+    const capability = capabilityForTool(tool.name);
+    const capabilityState = capability ? this.permissions?.check(capability).state : undefined;
+    if (capabilityState === 'DENIED' || capabilityState === 'REVOKED') {
+      const errorMsg = `Capability ${capability} is ${capabilityState}; run 'eva permissions grant ${capability}' to allow '${tool.name}'.`;
+      this.auditLogger.record({
+        state: 'REJECTED',
+        toolName: tool.name,
+        sessionId: input.sessionId,
+        deviceId: input.deviceId,
+        taskId: input.taskId,
+        decision: 'DENY',
+        decisionReason: errorMsg,
+        error: errorMsg,
+      });
+      return {
+        success: false,
+        error: { code: 'CAPABILITY_DENIED', message: errorMsg, category: 'security-related', details: { capability } },
+        metrics: { durationMs: Date.now() - startTime, timestamp: startTime },
+      };
+    }
 
     // 4. Policy Engine Gate
     const policyDecision = this.policyEngine.evaluate({

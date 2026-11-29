@@ -8,21 +8,16 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { EvaHomeManager, EvaStorageSummary } from '../distribution/EvaHomeManager.js';
+import { EvaHomeManager } from '../distribution/EvaHomeManager.js';
 import { PlatformGuard, PlatformDetails } from '../distribution/PlatformGuard.js';
 import { CapabilityPermissions } from '../../security/permissions/CapabilityPermissions.js';
-import { AIRouter, ConnectionMode } from '../providers/AIRouter.js';
+import { AIRouter } from '../providers/AIRouter.js';
+import { probeProviders, type ProviderProbeResult } from '../providers/ProviderProbe.js';
+import { PACKAGE_ROOT } from '../distribution/packageRoot.js';
 
 function getPackageRoot(): string {
-  try {
-    const filename = fileURLToPath(import.meta.url);
-    const dirname = path.dirname(filename);
-    return path.resolve(dirname, '../..');
-  } catch {
-    return process.cwd();
-  }
+  return PACKAGE_ROOT;
 }
 
 export type HealthStatus = 'PASS' | 'WARN' | 'FAIL';
@@ -65,7 +60,13 @@ export class EvaDoctor {
     this.router = options?.router ?? new AIRouter();
   }
 
-  public runDiagnostics(): DoctorReport {
+  /** Probes Claude Code CLI / Ollama / key env vars for real, then runs diagnostics. */
+  public async runDiagnosticsAsync(): Promise<DoctorReport> {
+    return this.runDiagnostics(await probeProviders());
+  }
+
+  /** Without a probe, only the (sync) Claude CLI check is real; Ollama is reported as not probed. */
+  public runDiagnostics(probe?: ProviderProbeResult): DoctorReport {
     const checks: HealthCheck[] = [];
     const platform = PlatformGuard.getPlatformDetails();
 
@@ -143,14 +144,25 @@ export class EvaDoctor {
       });
     }
 
-    // 7. AI Providers & Connection Mode
-    const mode: ConnectionMode = this.router.getConnectionMode();
+    // 7. AI Providers (real probe results only)
+    if (probe) this.router.applyProbe(probe);
+    const cliOk = probe ? probe.claudeCli.available : claudeCheck.status === 'PASS';
+    const ollamaOk = probe?.ollama.available ?? false;
+    const keys = probe ? (Object.entries(probe.apiKeys).filter(([, v]) => v).map(([k]) => k)) : [];
+    const detail = [
+      `Claude Code CLI: ${cliOk ? 'available' : 'not found'}`,
+      `Ollama: ${probe ? (ollamaOk ? `running${probe.ollama.version ? ' v' + probe.ollama.version : ''}` : 'NOT RUNNING') : 'not probed'}`,
+      ...(keys.length ? [`API keys (${keys.join(', ')}): ${probe!.apiKeyNote}`] : []),
+    ].join('; ');
     checks.push({
       name: 'AI Providers & Routing',
       category: 'providers',
-      status: mode === 'OFFLINE' ? 'WARN' : 'PASS',
-      detail: `Operating mode: ${mode} (${this.router.getRegistry().getAll().length} registered models)`,
-      remediation: mode === 'OFFLINE' ? 'Configure cloud AI provider credentials or run local Ollama.' : undefined,
+      status: cliOk || ollamaOk ? 'PASS' : 'WARN',
+      detail,
+      remediation:
+        cliOk || ollamaOk
+          ? undefined
+          : 'Install the Claude Code CLI (https://claude.com/claude-code) or run local Ollama: brew install ollama && ollama serve',
     });
 
     // 8. Storage & Disk Usage

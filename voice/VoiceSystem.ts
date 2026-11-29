@@ -21,6 +21,7 @@ export class VoiceSystem {
   private enabled: boolean;
   private currentProcess: ChildProcess | null = null;
   private lastError: string | null = null;
+  private voiceChecked = false;
 
   constructor(options?: VoiceOptions) {
     this.voice = options?.voice ?? 'Tara'; // Upgraded from robotic Samantha to natural human voice Tara
@@ -30,6 +31,7 @@ export class VoiceSystem {
 
   public setVoice(voice: string): void {
     this.voice = voice;
+    this.voiceChecked = false;
   }
 
   public getVoice(): string {
@@ -88,6 +90,8 @@ export class VoiceSystem {
 
     if (!sanitized) return false;
 
+    await this.ensureVoiceAvailable();
+
     return new Promise<boolean>((resolve) => {
       try {
         let cmd = '/usr/bin/say';
@@ -135,6 +139,16 @@ export class VoiceSystem {
         resolve(false);
       }
     });
+  }
+
+  /** Once per voice: if the configured voice isn't installed, fall back to an installed one. */
+  private async ensureVoiceAvailable(): Promise<void> {
+    if (this.voiceChecked || process.platform !== 'darwin') return;
+    this.voiceChecked = true;
+    const available = await this.getAvailableVoices();
+    if (available.length === 0 || available.includes(this.voice)) return;
+    const fallback = ['Samantha', 'Alex', 'Karen', 'Daniel'].find((v) => available.includes(v)) ?? available[0];
+    this.voice = fallback;
   }
 
   public async getAvailableVoices(): Promise<string[]> {

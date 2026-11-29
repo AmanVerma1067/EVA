@@ -27,7 +27,7 @@ export class FileWriteTool implements ToolContract<FileWriteInput, FileWriteOutp
   public readonly name = 'fs.write';
   public readonly version = '1.0.0';
   public readonly description = 'Writes or appends content to a scoped file within the workspace';
-  public readonly riskLevel: RiskLevel = 'NORMAL';
+  public readonly riskLevel: RiskLevel = 'SENSITIVE';
   public readonly timeoutMs = 10000;
   public readonly inputSchema = FileWriteInputSchema;
   public readonly outputSchema = FileWriteOutputSchema;

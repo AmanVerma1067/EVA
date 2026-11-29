@@ -14,8 +14,9 @@ import * as net from 'node:net';
 import * as crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { DevicePairingManager } from '../../security/pairing/DevicePairingManager.js';
-import { AgentBrain, AgentGoalResponse } from '../planner/AgentBrain.js';
+import { AgentBrain } from '../planner/AgentBrain.js';
 import { PolicyEngine } from '../../security/policy/PolicyEngine.js';
+import { checkLoopbackRequest } from '../../security/policy/LoopbackGuard.js';
 import { rootLogger } from '../logger/Logger.js';
 
 export interface GatewayClient {
@@ -81,6 +82,11 @@ export class WebSocketGateway extends EventEmitter {
    * Handles RFC 6455 WebSocket Handshake
    */
   public handleUpgrade(req: http.IncomingMessage, socket: net.Socket, head: Buffer): void {
+    if (checkLoopbackRequest(req, true)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     const key = req.headers['sec-websocket-key'];
     const upgrade = req.headers['upgrade'];
 

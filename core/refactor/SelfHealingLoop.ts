@@ -97,7 +97,9 @@ export class SelfHealingLoop {
       ? path.join(this.homeManager.getDirectoryPath('backups'), `refactor_${Date.now()}`)
       : path.join(root, '.eva_refactor_backup');
 
-    for (const relPath of input.targetFiles) {
+    // Snapshot every file a patch can touch, not only targetFiles, so rollback restores them all
+    const toSnapshot = [...new Set([...input.targetFiles, ...(input.patches ?? []).map((p) => p.filePath)])];
+    for (const relPath of toSnapshot) {
       const absPath = path.isAbsolute(relPath) ? relPath : path.resolve(root, relPath);
       if (fs.existsSync(absPath)) {
         const content = fs.readFileSync(absPath, 'utf-8');
@@ -248,8 +250,11 @@ export class SelfHealingLoop {
       const review = await this.reviewAuditor.auditFile(applied);
       auditResults.push(review);
 
-      // If critical security violation (secret leak, eval) or fail score
-      if (review.verdict === 'FAIL' || review.violations.some((v) => v.severity === 'CRITICAL')) {
+      // Roll back only on regressions: more CRITICAL findings (secrets, eval) than the file had before the patch
+      const criticals = (r: CodeReviewResult): number => r.violations.filter((v) => v.severity === 'CRITICAL').length;
+      const snap = snapshots.find((x) => x.filePath === applied);
+      const before = snap ? criticals(this.reviewAuditor.auditCode(snap.originalContent, path.basename(applied))) : 0;
+      if (criticals(review) > before) {
         const failReasons = review.violations
           .filter((v) => v.severity === 'CRITICAL' || v.severity === 'HIGH')
           .map((v) => `[${v.rule}] ${v.message}`)
@@ -366,11 +371,11 @@ export class SelfHealingLoop {
       : cmd;
 
     try {
-      const { stdout, stderr } = await execAsync(finalCmd, { cwd });
+      const { stdout, stderr } = await execAsync(finalCmd, { cwd, timeout: 600_000, maxBuffer: 32 * 1024 * 1024 });
       return { exitCode: 0, stdout, stderr };
     } catch (err: any) {
       return {
-        exitCode: err.code || 1,
+        exitCode: typeof err.code === 'number' && err.code !== 0 ? err.code : 1,
         stdout: err.stdout || '',
         stderr: err.stderr || err.message || '',
       };

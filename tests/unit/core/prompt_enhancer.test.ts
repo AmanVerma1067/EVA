@@ -29,7 +29,9 @@ describe('PromptEnhancer Natural Language & Voice Transformations', () => {
   });
 
   it('should enhance WhatsApp message requests and tolerate informal spelling', () => {
-    const r1 = enhancer.enhance('sendong a message to priya saying running late');
+    // Messaging only when the user names the app; without "whatsapp" nothing is rewritten into a message.
+    expect(enhancer.enhance('sendong a message to priya saying running late').intentCategory).not.toBe('MESSAGE');
+    const r1 = enhancer.enhance('sendong a message to priya saying running late on whatsapp');
     expect(r1.intentCategory).toBe('MESSAGE');
     expect(r1.entities.recipient).toBe('Priya');
     expect(r1.entities.message).toBe('running late');

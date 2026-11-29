@@ -5,15 +5,16 @@
  * Manages connection modes (ONLINE, DEGRADED, OFFLINE) and ensures local capabilities remain active.
  */
 
+import type { ProviderProbeResult } from './ProviderProbe.js';
 import {
   ModelRegistry,
   ModelMetadata,
   ModelCategory,
   ProviderName,
-  AvailabilityStatus,
 } from './ModelRegistry.js';
 
-export type ConnectionMode = 'ONLINE' | 'DEGRADED' | 'OFFLINE';
+// UNKNOWN until probeProviders() has run; ONLINE = Claude Code CLI reachable; OFFLINE = local-only/nothing.
+export type ConnectionMode = 'UNKNOWN' | 'ONLINE' | 'DEGRADED' | 'OFFLINE';
 
 export type ReasoningComplexity = 'low' | 'medium' | 'high';
 export type PrivacyRequirement = 'local' | 'enterprise' | 'cloud';
@@ -42,17 +43,27 @@ export interface RouteDecision {
 
 export class AIRouter {
   private registry: ModelRegistry;
-  private connectionMode: ConnectionMode = 'ONLINE';
+  private connectionMode: ConnectionMode = 'UNKNOWN';
+  // Absent key = not probed yet (unknown). Only an explicit false excludes a provider.
   private providerAvailability: Map<ProviderName, boolean> = new Map();
 
   constructor(registry?: ModelRegistry) {
     this.registry = registry ?? new ModelRegistry();
-    // Default all providers to available
-    this.providerAvailability.set('anthropic', true);
-    this.providerAvailability.set('openai', true);
-    this.providerAvailability.set('google', true);
-    this.providerAvailability.set('ollama', true);
-    this.providerAvailability.set('local', true);
+  }
+
+  /** Apply real probe results: anthropic models go through the Claude Code CLI, ollama through loopback. */
+  public applyProbe(probe: ProviderProbeResult): void {
+    const cli = probe.claudeCli.available;
+    const ollama = probe.ollama.available;
+    this.providerAvailability.set('anthropic', cli);
+    this.providerAvailability.set('ollama', ollama);
+    // No client exists for these (local-only build), so they are never routable.
+    this.providerAvailability.set('openai', false);
+    this.providerAvailability.set('google', false);
+    for (const m of this.registry.getAll()) {
+      if (m.provider === 'anthropic') this.registry.updateAvailability(m.id, cli ? 'AVAILABLE' : 'UNAVAILABLE');
+      if (m.provider === 'ollama') this.registry.updateAvailability(m.id, ollama ? 'AVAILABLE' : 'UNAVAILABLE');
+    }
     this.evaluateConnectionMode();
   }
 
@@ -74,22 +85,13 @@ export class AIRouter {
   }
 
   private evaluateConnectionMode(): void {
-    const cloudAvailable =
-      (this.providerAvailability.get('anthropic') ?? false) ||
-      (this.providerAvailability.get('openai') ?? false) ||
-      (this.providerAvailability.get('google') ?? false);
-
-    const localAvailable =
-      (this.providerAvailability.get('local') ?? true) ||
-      (this.providerAvailability.get('ollama') ?? false);
-
-    if (cloudAvailable) {
-      // Check if any cloud model is degraded/rate-limited
+    if (this.providerAvailability.get('anthropic') === undefined && this.providerAvailability.get('ollama') === undefined) {
+      this.connectionMode = 'UNKNOWN';
+      return;
+    }
+    if (this.providerAvailability.get('anthropic')) {
       const cloudModels = this.registry.getAll().filter((m) => m.privacyClass !== 'local');
-      const hasRateLimited = cloudModels.some((m) => m.availability === 'RATE_LIMITED');
-      this.connectionMode = hasRateLimited ? 'DEGRADED' : 'ONLINE';
-    } else if (localAvailable) {
-      this.connectionMode = 'OFFLINE';
+      this.connectionMode = cloudModels.some((m) => m.availability === 'RATE_LIMITED') ? 'DEGRADED' : 'ONLINE';
     } else {
       this.connectionMode = 'OFFLINE';
     }
@@ -110,7 +112,7 @@ export class AIRouter {
     } else {
       // Filter out providers marked as unavailable
       candidateModels = candidateModels.filter((m) => {
-        const providerOk = this.providerAvailability.get(m.provider) ?? true;
+        const providerOk = this.providerAvailability.get(m.provider) !== false;
         const statusOk = m.availability !== 'UNAVAILABLE';
         return providerOk && statusOk;
       });
@@ -204,7 +206,8 @@ export class AIRouter {
   private determineCategory(request: RouteRequest): ModelCategory {
     if (request.taskType === 'vision') return 'vision';
     if (request.taskType === 'coding') return 'coding';
-    if (request.taskType === 'agent') return 'agent';
+    // agent work is orchestration: the heaviest (reasoning) model, same as ModelRouting's orchestrator
+    if (request.taskType === 'agent') return 'reasoning';
     if (request.taskType === 'sensitive' || request.privacy === 'local') return 'local';
 
     if (request.taskType === 'planning') {

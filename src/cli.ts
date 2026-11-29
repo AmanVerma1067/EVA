@@ -13,7 +13,8 @@
  *   eva permissions [list | grant <cap> | deny <cap> | revoke <cap>]
  *   eva models [list | test]
  *   eva devices [list | revoke <id>]
- *   eva logs [--tail <n> | clear]
+ *   eva logs [--tail <n> | clear | verify]
+ *   eva context | tokens | yagni | deadcode | dupes | gate  (context & code-quality tools)
  *   eva config [show | get <key> | set <key> <val>]
  *   eva update [--check | verify | stage]
  *   eva uninstall [--purge]
@@ -24,6 +25,9 @@ import * as path from 'node:path';
 import { CapabilityPermissions, CAPABILITIES, type Capability } from '../security/permissions/CapabilityPermissions.js';
 import { ModelRegistry } from '../core/providers/ModelRegistry.js';
 import { AIRouter, type RouteRequest } from '../core/providers/AIRouter.js';
+import { probeProviders } from '../core/providers/ProviderProbe.js';
+import { LOOPBACK_HOST } from '../security/policy/LoopbackGuard.js';
+import { verifyAuditFile } from '../security/audit/AuditLogger.js';
 import { DistributionService } from '../core/distribution/DistributionService.js';
 import { EvaDoctor } from '../core/health/EvaDoctor.js';
 import { EvaHomeManager } from '../core/distribution/EvaHomeManager.js';
@@ -33,38 +37,93 @@ import { UpdateManager } from '../core/distribution/UpdateManager.js';
 import { DevicePairingManager } from '../security/pairing/DevicePairingManager.js';
 import { getConfig } from '../core/config/Config.js';
 import { setGlobalLogLevel } from '../core/logger/Logger.js';
+import { runCompareCli, runDemoCli } from '../core/evaluation/DemoCli.js';
+import { runInstructionsCli, runPromptCli, runUnslopCli } from '../core/instructions/InstructionsCli.js';
+import { runSkillCli } from '../core/instructions/SkillCli.js';
+import { runRouteCli } from '../core/providers/RoutingCli.js';
+import { runStructureCli } from '../core/pragmatic/StructureCli.js';
+import { runNonsenseCli } from '../core/pragmatic/NonsenseCli.js';
 
 const usage = `EVA — Private Developer AI Operating Layer
 
-Usage: eva <command> [arguments...]
+Usage: eva <command> [arguments...] [--verbose]
 
-Core Commands:
-  eva [shell]                     Start interactive voice & text agent shell
-  setup                           Verify platform and initialize private EVA workspace
-  doctor                          Run local environment, tool, and security diagnostics
-  status                          Show workspace storage, AI status, and active permissions
+Context & tokens:
+  context "<task>" [--budget N] [--out file]
+                                  Build a ranked context pack (stdout; pipe it into any agent)
+  tokens analyze "<task>"         Exact characters/lines of the EVA pack vs the repo source (no token estimate)
+  tokens measure "<task>"         Exact pack tokens via two tiny Claude Code calls (needs a claude login)
+  tokens diff [--failing <file>]  Context pack for the git diff (+ failing test output)
+  tokens [status | budget <limit> | prune <file> [symbol]]
+                                  Token budget gauge, daily limit, single-file symbol slices
+  compare "<task>" [--live] [--runs N] [--model m] [--budget N]
+                                  One task, with EVA vs without EVA (--live runs Claude Code twice)
+  demo [--live] [--runs N] [--only id,id] [--tests] [--tasks f] [--baseline f] [--out dir]
+                                  With/without-EVA report as HTML/MD/JSON. Numbers are measured from Claude Code
+                                  usage reports or exact counts; --live runs claude (default 3 runs per task)
+
+Project generation:
+  create "<what to build>" [--dir path] [--model m] [--run-tests]
+                                  Build a project with EVA (refined prompt + routed model), live progress, exact report
+  build [--live] [--runs N] [--only ids] [--model m] [--run-tests]
+                                  Generate the calculator / restaurant menu with and without EVA; exact tokens, time, files, LOC, quality
+
+Instructions, prompts & skills:
+  instructions [list | show <name> | check]
+                                  The instruction files EVA feeds into prompts (unslop, testing, web-ui, ...)
+  prompt "<task>" [--no-context] [--out f]
+                                  Refined prompt built from the selected instructions (pipe into claude -p)
+  prompt test                     Check the prompt refiner against instructions/prompt-tests.json
+  unslop [path...]                Find banned AI-slop phrases in docs and code comments
+  skill [list | <name> ...]       Run a skill, e.g.: skill status-report --since "last sunday" [--tests]
+  route "<task>" [--role orchestrator|worker] [--files N]
+                                  Which model a task routes to (small / medium / heavy / orchestrator) and why
+
+Code quality & LOC:
+  nonsense [--include-tests] [--kind k] [--json] [paths...]
+                                  Commented-out code, TODO/FIXME, unreachable code, constant conditions, stubs, stray console.log
+  structure [--markdown|--json|--mermaid] [--out f]
+                                  Module graph, import cycles, orphan files, oversized modules, layering, split suggestions
+  yagni "<task>"                  YAGNI ladder verdict and reuse matches
+  deadcode                        Find unused imports, locals, parameters and exports
+  dupes                           Find duplicated code blocks
+  gate [--tests]                  Quality gate: typecheck, review, secrets, dead code (+ tests)
+  review <file|diff>              Code review: quality score, complexity, secret scan
+  refactor <file> [patch|--dry-run]
+                                  Self-healing refactor loop with automatic rollback
+  mode [lite|full|ultra|off]      Show or switch Ponytail anti-over-engineering mode
+
+Agent:
+  [shell]                         Start interactive voice & text agent shell
   ask <prompt>                    Execute a single-shot natural language goal
-  run <tool> [paramsJson]         Execute a registered tool directly with parameters
-  plan <goal>                     Generate an execution plan for a goal without running it
-  tokens [status | budget <limit> | analyze <file> | prune <file> [symbol]]
-                                  Inspect real-time token radar, budget gauges & AST context slices
-  mode [lite|full|ultra|off]      Inspect or switch Ponytail anti-over-engineering operational mode
-  review <file|diff>              Run automated code review, quality scoring & secret leak check
-  yagni "<task>"                  Evaluate proposed feature against the 7-step YAGNI decision ladder
-  refactor <file> [patch|--dry]   Autonomous self-healing refactor loop with automatic rollback
-  companion [status|pair|serve]   Manage mobile companion gateway, pairing & remote approvals
+  plan "<goal>"                   Show the plan (rules or LLM) without running it
+  run <tool> [paramsJson]         Execute a registered tool directly
+  models [list|test]              List models or test routing (probes providers)
+  ollama [status]                 Local Ollama daemon status and models
+  companion [status|pair|serve]   Mobile companion gateway (serves on 127.0.0.1 only)
   benchmark [all|intent|context|latency|security]
-                                  Run academic capstone evaluation benchmark suite & generate metrics
-  ollama [status|models]          Inspect local offline inference server, models & privacy mode
+                                  Run the evaluation benchmark suite
+
+System:
+  setup                           Initialize the private EVA workspace
+  doctor                          Environment, tool, provider and security diagnostics
+  status                          Storage, AI connection mode, authorized capabilities
   permissions [list|grant|deny|revoke] [CAPABILITY]
-                                  Inspect and configure 12 capability security gates
-  models [list|test]              Inspect registered AI models or test dynamic routing
-  devices [list|revoke <id>]      Inspect and manage paired devices
-  logs [--tail <n> | clear]       View or clear local logs and audit trail
-  config [show|get|set]           Inspect or update settings in ~/.eva/config/settings.json
+                                  Inspect and configure the ${CAPABILITIES.length} capability gates
+  devices [list|revoke <id>]      Manage paired devices
+  logs [--tail <n> | clear | verify]
+                                  View the audit trail, clear logs, or verify its hash chain
+  config [show|get|set]           Inspect or update ~/.eva/config/settings.json
   update [--check | verify | stage]
                                   Check updates or verify/stage signed release packages
-  uninstall [--purge]             Safely remove EVA installation and optional workspace`;
+  uninstall [--purge]             Remove EVA and optionally its workspace
+
+Flags: --verbose (show internal logs)`;
+
+const flagValue = (args: string[], name: string): string | undefined => {
+  const i = args.indexOf(name);
+  return i !== -1 ? args[i + 1] : undefined;
+};
 
 export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
   const isDebug = rawArgs.includes('--debug') || rawArgs.includes('--verbose') || process.env.EVA_DEBUG === '1';
@@ -94,14 +153,14 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
         console.log(`  Workspace:      ${result.homePath}`);
         console.log(`  Directories:    ${result.createdDirectories.length} subdirectories configured with 0700 permissions`);
         console.log(`  Configuration:  ${result.createdConfig ? 'Generated default settings at ' + result.configPath : 'Loaded existing ' + result.configPath}`);
-        console.log(`  Capabilities:   12 capability security gates initialized (SYSTEM_INFO active by default)`);
+        console.log(`  Capabilities:   ${CAPABILITIES.length} capability security gates initialized (SYSTEM_INFO active by default)`);
         console.log('\nRun `eva doctor` to verify your environment readiness.\n');
         return 0;
       }
 
       case 'doctor': {
         const doctor = new EvaDoctor({ home: homeManager });
-        const report = doctor.runDiagnostics();
+        const report = await doctor.runDiagnosticsAsync();
 
         console.log(`\nEVA Diagnostics Report [${report.platform.displayName}]`);
         console.log('='.repeat(64));
@@ -127,6 +186,7 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
       case 'status': {
         const storage = distribution.getStorage();
         const router = new AIRouter();
+        router.applyProbe(await probeProviders());
         const perms = new CapabilityPermissions({ homeManager });
         const activePerms = perms.getAll().filter((p) => p.state === 'GRANTED' || p.state === 'TEMPORARY');
 
@@ -134,7 +194,7 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
         console.log(`  Workspace Home:   ${storage.basePath}`);
         console.log(`  Total Storage:    ${(storage.totalSizeBytes / 1024).toFixed(2)} KB (${storage.totalSizeBytes} bytes)`);
         console.log(`  AI Connection:    ${router.getConnectionMode()}`);
-        console.log(`  Active Gates:     ${activePerms.length}/12 capabilities authorized`);
+        console.log(`  Active Gates:     ${activePerms.length}/${CAPABILITIES.length} capabilities authorized`);
         console.log('\nWorkspace Storage Breakdown:');
         for (const dir of storage.directories) {
           console.log(`  • ${dir.name.padEnd(14)}: ${dir.fileCount.toString().padStart(3)} files (${dir.totalSizeBytes} bytes)`);
@@ -233,38 +293,57 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
 
         const { createEvaRuntime } = await import('./index.js');
         const runtime = createEvaRuntime({ voiceEnabled: false });
-        const pipeline = runtime.brain.getOrchestratorPipeline();
-        const planResult = await pipeline.orchestrate({
-          rawInput: goal,
-          sessionId: 'cli-plan-session',
-          deviceId: 'cli-planner',
-          taskId: `plan-${Date.now()}`,
-          forcedRole: 'PLANNER',
-        });
+        const steps = await runtime.brain.planGoal(goal);
 
         console.log(`\nGoal: "${goal}"`);
-        console.log(`Role: ${planResult.role} | Intent: ${planResult.intent.intent} | Target: ${planResult.intent.rawTarget}`);
-        console.log(`\nSelected Plan: ${planResult.selectedPlan.description}`);
-        if (planResult.selectedPlan.steps.length > 0) {
-          console.log('Steps:');
-          for (let i = 0; i < planResult.selectedPlan.steps.length; i++) {
-            const step = planResult.selectedPlan.steps[i];
-            console.log(`  ${i + 1}. [${step.toolName}] ${step.thought}`);
-          }
-        } else {
-          const directSteps = runtime.brain.parseGoalToPlan(goal);
-          if (directSteps.length > 0) {
-            console.log('Formulated Steps:');
-            for (let i = 0; i < directSteps.length; i++) {
-              console.log(`  ${i + 1}. [${directSteps[i].toolName}] ${directSteps[i].thought}`);
-            }
-          } else {
-            console.log('No mutating steps required (read-only / informational inquiry).');
-          }
+        if (steps.length === 0) {
+          console.log('No actionable steps (read-only / informational inquiry).\n');
+          return 0;
         }
+        console.log('Steps:');
+        steps.forEach((step, i) => {
+          console.log(`  ${i + 1}. [${step.source ?? 'rules'}] ${step.toolName} - ${step.thought}`);
+        });
         console.log('');
         return 0;
       }
+
+      case 'instructions':
+        return runInstructionsCli(args.slice(1));
+
+      case 'prompt':
+        return runPromptCli(args.slice(1));
+
+      case 'unslop':
+        return runUnslopCli(args.slice(1));
+
+      case 'skill':
+        return runSkillCli(args.slice(1));
+
+      case 'route':
+        return runRouteCli(args.slice(1));
+
+      case 'structure':
+        return runStructureCli(args.slice(1));
+
+      case 'nonsense':
+        return runNonsenseCli(args.slice(1));
+
+      case 'create': {
+        const { runCreateCli } = await import('../core/evaluation/CreateCli.js');
+        return runCreateCli(args.slice(1));
+      }
+
+      case 'build': {
+        const { runBuildCli } = await import('../core/evaluation/BuildCli.js');
+        return runBuildCli(args.slice(1));
+      }
+
+      case 'compare':
+        return runCompareCli(args.slice(1));
+
+      case 'demo':
+        return runDemoCli(args.slice(1));
 
       case 'tokens': {
         const sub = args[1] || 'status';
@@ -282,7 +361,8 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
           console.log(`Session Output:    ${rep.outputTokens.toLocaleString()} tokens`);
           console.log(`Session Cached:    ${rep.cachedTokens.toLocaleString()} tokens`);
           console.log(`Total Utilized:    ${rep.sessionTotalTokens.toLocaleString()} tokens`);
-          console.log(`Estimated Cost:    $${rep.costUsd.toFixed(4)} USD`);
+          console.log(`Cost (reported):   $${rep.costUsd.toFixed(4)}`);
+          console.log('                   (sum of costs Claude Code reported; local Ollama = $0)');
           console.log(`Daily Quota:       ${rep.dailyLimit.toLocaleString()} tokens (${rep.usagePercentage}% consumed)`);
           console.log(`Remaining Budget:  ${rep.remainingTokens.toLocaleString()} tokens`);
           if (rep.claudeLimit.hasLimit) {
@@ -306,22 +386,69 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
         }
 
         if (sub === 'analyze') {
-          const targetFile = args[2];
-          if (!targetFile) {
-            console.error('Usage: eva tokens analyze <filePath>');
+          const target = args.slice(2).join(' ').trim();
+          if (!target) {
+            console.error('Usage: eva tokens analyze "<task>"  (or a file path for a symbol outline)');
             return 2;
           }
-          const slice = pruner.pruneFile(targetFile);
-          console.log(`\nAST Context & Token Analysis: ${targetFile}`);
-          console.log('='.repeat(64));
-          console.log(`Original Tokens:   ${slice.originalTokens.toLocaleString()}`);
-          console.log(`Sliced Tokens:     ${slice.slicedTokens.toLocaleString()}`);
-          console.log(`Tokens Saved:      ${slice.tokensSaved.toLocaleString()}`);
-          console.log(`Token Reduction:   ${slice.reductionPercentage}%`);
-          console.log(`Included Symbols:  ${slice.includedSymbols.join(', ') || 'None'}`);
-          if (slice.omittedSymbols.length > 0) {
-            console.log(`Omitted Symbols:   ${slice.omittedSymbols.join(', ')}`);
+          if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+            const slice = pruner.pruneFile(target);
+            console.log(`\nSingle-file outline: ${target}`);
+            console.log('(outline only: symbol names, not usable model context)');
+            console.log('='.repeat(64));
+            console.log(`File:               ${slice.originalChars.toLocaleString()} chars, ${slice.originalLines.toLocaleString()} lines`);
+            console.log(`Outline:            ${slice.slicedChars.toLocaleString()} chars, ${slice.slicedLines.toLocaleString()} lines`);
+            console.log(`Symbols:            ${slice.includedSymbols.join(', ') || 'None'}`);
+            console.log('='.repeat(64) + '\n');
+            return 0;
           }
+          const { packStats, repoSourceStats } = await import('../core/evaluation/DemoComparison.js');
+          const pack = packStats(target, process.cwd());
+          const repoSrc = repoSourceStats(process.cwd());
+          const n = (v: number) => v.toLocaleString().padStart(11);
+          console.log(`\nContext size (exact counts): "${target}"`);
+          console.log('='.repeat(64));
+          console.log(`EVA pack:     ${n(pack.chars)} chars ${n(pack.lines)} lines  from ${pack.files} files  ${pack.prepMs} ms`);
+          console.log(`Repo source:  ${n(repoSrc.chars)} chars ${n(repoSrc.lines)} lines  in ${repoSrc.files} files`);
+          console.log(`Pack / repo characters: ${((pack.chars / repoSrc.chars) * 100).toFixed(2)}% (${pack.chars} / ${repoSrc.chars})`);
+          console.log('Exact tokens (Claude tokenizer): run `eva tokens measure "<task>"`.');
+          console.log('='.repeat(64) + '\n');
+          return 0;
+        }
+
+        if (sub === 'measure') {
+          const task = args.slice(2).filter((a, i, arr) => !a.startsWith('--') && arr[i - 1] !== '--model').join(' ').trim();
+          if (!task) {
+            console.error('Usage: eva tokens measure "<task>" [--model m]');
+            return 2;
+          }
+          const { measurePackTokens } = await import('../core/evaluation/DemoComparison.js');
+          try {
+            const m = await measurePackTokens(task, { repoRoot: process.cwd(), model: flagValue(args, '--model') });
+            console.log(`\nExact EVA pack size (Claude tokenizer, two single-turn calls, no tools): "${task}"`);
+            console.log('='.repeat(64));
+            console.log(`packTokensExact = firstTurnInput(with) - firstTurnInput(without) = ${m.packTokensExact.toLocaleString()} tokens`);
+            console.log(`Input tokens without pack: ${m.withoutInput.toLocaleString()}   with pack: ${m.withInput.toLocaleString()}`);
+            console.log(`Pack characters: ${m.packChars.toLocaleString()}   Model: ${m.model}   Cost of the two calls: $${m.costUsd.toFixed(4)}`);
+            console.log('='.repeat(64) + '\n');
+            return 0;
+          } catch (e) {
+            console.error(`eva tokens measure failed: ${(e as Error).message}`);
+            return 1;
+          }
+        }
+
+        if (sub === 'diff') {
+          const failingFile = flagValue(args, '--failing');
+          const { buildDiffContext } = await import('../core/context/RepoContextEngine.js');
+          const failingOutput = failingFile ? fs.readFileSync(failingFile, 'utf8') : undefined;
+          const r = buildDiffContext(process.cwd(), { failingOutput });
+          console.log('\nDiff context (exact counts)');
+          console.log('='.repeat(64));
+          console.log(`EVA diff pack:       ${r.chars.toLocaleString()} chars, ${r.lines.toLocaleString()} lines`);
+          console.log(`Changed files full:  ${r.changedFilesChars.toLocaleString()} chars, ${r.changedFilesLines.toLocaleString()} lines`);
+          console.log(`Changed files (${r.changedFiles.length}):${r.changedFiles.length ? '' : ' none'}`);
+          for (const f of r.changedFiles) console.log(`  ${f}`);
           console.log('='.repeat(64) + '\n');
           return 0;
         }
@@ -335,13 +462,13 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
           }
           const slice = pruner.pruneFile(targetFile, targetSymbol);
           console.log(`\n--- Sliced Context for ${targetFile}${targetSymbol ? ` (Target: ${targetSymbol})` : ''} ---`);
-          console.log(`Reduction: ${slice.reductionPercentage}% (${slice.originalTokens} -> ${slice.slicedTokens} tokens)\n`);
+          console.log(`Before: ${slice.originalChars} chars, ${slice.originalLines} lines  ->  After: ${slice.slicedChars} chars, ${slice.slicedLines} lines  (${slice.charReductionPct}% fewer characters)\n`);
           console.log(slice.slicedCode);
           console.log('\n--- End of Slice ---\n');
           return 0;
         }
 
-        console.error('Usage: eva tokens [status | budget <limit> | analyze <file> | prune <file> [symbol]]');
+        console.error('Usage: eva tokens [status | budget <limit> | analyze "<task>" | measure "<task>" | diff [--failing <file>] | prune <file> [symbol]]');
         return 2;
       }
 
@@ -411,7 +538,7 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
 
         const { YagniDecisionLadder } = await import('../core/pragmatic/YagniDecisionLadder.js');
         const ladder = new YagniDecisionLadder({ homeManager });
-        const res = ladder.evaluate({ taskDescription: task });
+        const res = ladder.evaluate({ taskDescription: task, workspaceRoot: process.cwd() });
 
         const badge = res.approved ? '✓ APPROVED' : '✗ REJECTED';
         console.log('\nEVA Ponytail YAGNI Evaluation');
@@ -420,9 +547,13 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
         console.log(`Decision:          ${res.decision}`);
         console.log(`Ladder Step:       Step ${res.step} (${res.stepName})`);
         console.log(`Operational Mode:  ${res.mode.toUpperCase()}`);
-        console.log(`LOC Budget:        ${res.locBudget} lines`);
+        console.log(`LOC Budget:        ${res.locBudget} lines (guideline)`);
         console.log(`Rationale:         ${res.rationale}`);
         console.log(`Suggested:         ${res.suggestedApproach}`);
+        if (res.matches?.length) {
+          console.log('Existing code to reuse:');
+          for (const m of res.matches) console.log(`  ${m.file}:${m.line}  ${m.name}`);
+        }
         if (res.warnings.length > 0) {
           console.log(`Warnings:          ${res.warnings.join('; ')}`);
         }
@@ -431,6 +562,70 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
         }
         console.log('='.repeat(64) + '\n');
         return res.approved ? 0 : 1;
+      }
+
+      case 'context': {
+        const task = args.slice(1).filter((a, i, arr) => !a.startsWith('--') && !['--budget', '--out'].includes(arr[i - 1] ?? '')).join(' ').trim();
+        if (!task) {
+          console.error('Usage: eva context "<task>" [--budget N] [--out file]');
+          return 2;
+        }
+        const budget = parseInt(flagValue(args, '--budget') ?? '', 10);
+        const out = flagValue(args, '--out');
+        const { buildContextPack } = await import('../core/context/RepoContextEngine.js');
+        const pack = buildContextPack(task, {
+          repoRoot: process.cwd(),
+          budgetTokens: budget > 0 ? budget : undefined,
+        });
+        if (out) fs.writeFileSync(out, pack.text + '\n');
+        else process.stdout.write(pack.text + '\n');
+        const files = new Set(pack.items.map((i) => i.path)).size;
+        console.error(
+          `EVA context: ${pack.text.length.toLocaleString()} chars, ${pack.text.split('\n').length.toLocaleString()} lines, ${files} files, ${pack.timings.totalMs} ms, cache ${pack.cache.hits} hit / ${pack.cache.misses} miss${out ? `, written to ${out}` : ''}`
+        );
+        return 0;
+      }
+
+      case 'deadcode': {
+        const { findDeadCode } = await import('../core/pragmatic/DeadCodeFinder.js');
+        const r = findDeadCode(process.cwd());
+        console.log('\nDead code');
+        console.log('='.repeat(64));
+        console.log(`Deletable LOC:     ${r.deletableLoc} (${r.findings.length} findings, ${r.filesAnalyzed} files, ${r.ms} ms)`);
+        for (const [kind, v] of Object.entries(r.byKind)) {
+          console.log(`  ${kind.padEnd(10)} ${String(v.count).padStart(4)} findings  ${String(v.loc).padStart(5)} LOC`);
+        }
+        console.log('Top findings:');
+        for (const f of r.findings.slice(0, 20)) console.log(`  ${f.file}:${f.line} ${f.kind} ${f.name}`);
+        console.log('='.repeat(64) + '\n');
+        return 0;
+      }
+
+      case 'dupes': {
+        const { findDuplicates } = await import('../core/pragmatic/DuplicateFinder.js');
+        const r = findDuplicates(process.cwd());
+        console.log('\nDuplicated code');
+        console.log('='.repeat(64));
+        console.log(`Duplicated LOC:    ${r.duplicatedLoc} (${r.blocks.length} blocks, ${r.filesAnalyzed} files, ${r.ms} ms)`);
+        for (const b of r.blocks.slice(0, 10)) {
+          console.log(`  ${b.lines} lines x${b.occurrences.length}: ${b.occurrences.map((o) => `${o.file}:${o.start}-${o.end}`).join('  ')}`);
+        }
+        console.log('='.repeat(64) + '\n');
+        return 0;
+      }
+
+      case 'gate': {
+        const { runQualityGate } = await import('../core/pragmatic/QualityGate.js');
+        const r = await runQualityGate(process.cwd(), { runTests: args.includes('--tests') });
+        console.log('\nQuality gate');
+        console.log('='.repeat(64));
+        for (const c of r.checks) {
+          const mark = c.skipped ? '-' : c.passed ? '✓' : '✗';
+          console.log(`${mark} ${c.name.padEnd(18)} ${String(c.ms).padStart(6)} ms  ${c.details}`);
+        }
+        console.log('='.repeat(64));
+        console.log(`${r.passed ? '✓ PASSED' : '✗ FAILED'} in ${r.totalMs} ms\n`);
+        return r.passed ? 0 : 1;
       }
 
       case 'refactor': {
@@ -550,9 +745,9 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
           const runtime = createEvaRuntime({ voiceEnabled: false });
           const server = createVoiceServer(runtime, port);
 
-          server.listen(port, () => {
-            console.log(`\n✓ EVA Mobile Companion Gateway active at http://127.0.0.1:${port}`);
-            console.log(`WebSocket Endpoint: ws://127.0.0.1:${port}/ws (RFC 6455)\n`);
+          server.listen(port, LOOPBACK_HOST, () => {
+            console.log(`\n✓ EVA Mobile Companion Gateway active at http://${LOOPBACK_HOST}:${port}`);
+            console.log(`WebSocket Endpoint: ws://${LOOPBACK_HOST}:${port}/ws (RFC 6455)\n`);
           });
           return 0;
         }
@@ -584,14 +779,13 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
         console.log('\n================================================================');
         console.log(`EVA Academic Capstone Evaluation Report`);
         console.log('================================================================');
-        console.log(`Composite Academic Score: ${data.overallScore}/100`);
         console.log(`Summary: ${data.executiveSummary}\n`);
 
         if (data.intentAccuracy !== undefined) {
           console.log(`Intent Accuracy:          ${data.intentAccuracy}% (F1-Score: ${data.intentF1Score})`);
         }
-        if (data.tokenSavingsPercent !== undefined) {
-          console.log(`Context Token Savings:    ${data.tokenSavingsPercent}%`);
+        if (data.charSavingsPercent !== undefined) {
+          console.log(`Context Char Savings:     ${data.charSavingsPercent}%`);
         }
         if (data.medianLatencyMs !== undefined) {
           console.log(`Median Pipeline Latency:  ${data.medianLatencyMs} ms`);
@@ -632,7 +826,8 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
         const data = result.data as any;
         console.log('\nEVA Local Offline Inference Engine [Phase 22]');
         console.log('================================================================');
-        console.log(`Status:            ${data.online ? '✓ ONLINE' : '⚠️ OFFLINE'} (${data.operatingMode})`);
+        const label = data.isSimulated ? 'SIMULATED' : data.online ? 'RUNNING' : 'NOT RUNNING';
+        console.log(`Status:            ${label}`);
         console.log(`Base URL:          ${data.baseUrl}`);
         console.log(`Default Model:     ${data.defaultModel}`);
         console.log(`Installed Models:  ${data.activeModelsCount}`);
@@ -644,7 +839,9 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
           }
         }
         if (data.isSimulated) {
-          console.log('\nℹ Note: Running in deterministic offline simulation fallback.');
+          console.log('\nNote: SIMULATED engine, outputs are fabricated, not from a real model.');
+        } else if (!data.online && data.hint) {
+          console.log(`\nHint: ${data.hint}`);
         }
         console.log('================================================================\n');
         return 0;
@@ -687,6 +884,8 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
       case 'models': {
         const action = args[1] ?? 'list';
         const registry = new ModelRegistry();
+        const router = new AIRouter(registry);
+        router.applyProbe(await probeProviders());
 
         if (action === 'list') {
           console.log('\nRegistered AI Models:');
@@ -702,7 +901,6 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
         }
 
         if (action === 'test') {
-          const router = new AIRouter(registry);
           console.log(`\nTesting Dynamic AI Router [Mode: ${router.getConnectionMode()}]:`);
           const testCases: RouteRequest[] = [
             { taskType: 'interaction', complexity: 'low' },
@@ -716,6 +914,12 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
             const decision = router.route(req);
             console.log(`  • Task [${req.taskType.padEnd(12)}]: ${router.explainRouting(decision)}`);
           }
+          const { describeRouting } = await import('../core/providers/ModelRouting.js');
+          console.log('\nTask routing for Claude Code runs (small → haiku, medium → sonnet, heavy/orchestrator → opus):');
+          const samples = ['explain how the audit log works', 'build a simple calculator web page', 'refactor the policy engine and migrate all tools'];
+          for (const row of describeRouting(samples)) console.log(`  • ${row.tier.padEnd(6)} ${row.model.padEnd(18)} ${row.task}  (${row.reasons})`);
+          const orch = describeRouting(['plan the next release'], { role: 'orchestrator' })[0]!;
+          console.log(`  • orchestrator ${orch.model}  (planner that splits goals into steps)`);
           console.log('');
           return 0;
         }
@@ -771,6 +975,16 @@ export async function runCli(rawArgs = process.argv.slice(2)): Promise<number> {
           const cleared = distribution.clearLogs();
           console.log(`✓ Cleared ${cleared.removedFiles} log files (${cleared.freedBytes} bytes freed).`);
           return 0;
+        }
+
+        if (action === 'verify') {
+          const v = verifyAuditFile(getConfig().storage.auditLogPath);
+          if (v.valid) {
+            console.log(`✓ Audit log VALID (${v.entries} entries, hash chain intact)`);
+            return 0;
+          }
+          console.error(`✗ Audit log BROKEN at line ${v.brokenAtLine} (${v.entries} entries)`);
+          return 1;
         }
 
         const auditPath = path.join(homeManager.getDirectoryPath('audit'), 'audit.log');

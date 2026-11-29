@@ -1,0 +1,122 @@
+[
+  {
+    "id": "calculator-web-page",
+    "task": "build a simple calculator web page",
+    "expectSelected": [
+      "unslop",
+      "tiny-project",
+      "pragmatic-coding",
+      "web-ui"
+    ],
+    "expectNotSelected": [
+      "testing",
+      "repo-maintenance",
+      "project-scaffolding",
+      "security",
+      "context-management"
+    ],
+    "mustContainSections": [
+      "Task",
+      "Working directory",
+      "Constraints",
+      "Acceptance criteria",
+      "Out of scope",
+      "Expected output"
+    ],
+    "maxChars": 6000
+  },
+  {
+    "id": "restaurant-navigation-menu",
+    "task": "create a navigation menu for a restaurant website",
+    "expectSelected": [
+      "web-ui",
+      "project-scaffolding"
+    ],
+    "mustContainSections": [
+      "Task",
+      "Constraints",
+      "Acceptance criteria"
+    ]
+  },
+  {
+    "id": "login-form-password",
+    "task": "add a login form with password check",
+    "expectSelected": [
+      "security"
+    ],
+    "mustContainSections": [
+      "Task",
+      "Constraints",
+      "Acceptance criteria"
+    ]
+  },
+  {
+    "id": "csv-to-json",
+    "task": "write a CSV to JSON converter",
+    "expectSelected": [
+      "project-scaffolding"
+    ],
+    "expectNotSelected": [
+      "web-ui"
+    ],
+    "mustContainSections": [
+      "Task",
+      "Constraints",
+      "Acceptance criteria"
+    ]
+  },
+  {
+    "id": "review-payment-module",
+    "task": "review the payment module",
+    "expectSelected": [
+      "code-review",
+      "security"
+    ],
+    "mustContainSections": [
+      "Task",
+      "Constraints",
+      "Acceptance criteria"
+    ]
+  },
+  {
+    "id": "tiny-add-two-numbers-no-css",
+    "task": "build a simple html file to take input of 2 numbers and add them, with no design of css",
+    "expectSelected": [
+      "tiny-project",
+      "web-ui"
+    ],
+    "expectNotSelected": [
+      "testing",
+      "repo-maintenance",
+      "project-scaffolding",
+      "security"
+    ],
+    "mustContainSections": [
+      "Task",
+      "Constraints",
+      "Acceptance criteria",
+      "Expected output"
+    ],
+    "maxChars": 6000
+  },
+  {
+    "id": "detailed-calculator-is-full-project",
+    "task": "Build a simple calculator web page with an on-screen keypad: a display, digits 0-9, a decimal point, the operators + - * /, equals, and clear. It must also work from the keyboard and show an error instead of crashing on division by zero.",
+    "expectSelected": [
+      "testing",
+      "repo-maintenance",
+      "project-scaffolding",
+      "web-ui"
+    ],
+    "expectNotSelected": [
+      "tiny-project"
+    ],
+    "mustContainSections": [
+      "Task",
+      "Constraints",
+      "Acceptance criteria",
+      "Expected output"
+    ],
+    "maxChars": 9000
+  }
+]
