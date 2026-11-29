@@ -9,6 +9,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ToolContract, ToolResult, VerificationResult, ExecutionContext, RiskLevel } from '../../core/tools/ToolContract.js';
 
+import { escapeAppleScriptString } from '../macos/appleScript.js';
+
 const execFileAsync = promisify(execFile);
 
 export async function checkAccessibilityPermissions(): Promise<boolean> {
@@ -33,15 +35,11 @@ export function isAccessibilityError(err: unknown): boolean {
 }
 
 function sanitizeRecipient(raw: string): string {
-  return raw
-    .replace(/^(?:with|to)\s+/i, '')
-    .replace(/[.?]+$/, '')
-    .trim()
-    .replace(/"/g, '\\"');
+  return escapeAppleScriptString(raw.replace(/^(?:with|to)\s+/i, '').replace(/[.?]+$/, '').trim());
 }
 
 function sanitizeMessage(raw: string): string {
-  return raw.replace(/"/g, '\\"');
+  return escapeAppleScriptString(raw);
 }
 
 // ==========================================
@@ -66,7 +64,7 @@ export class WhatsAppTool implements ToolContract<WhatsAppInput, WhatsAppOutput>
   public readonly name = 'whatsapp.send_message';
   public readonly version = '1.0.0';
   public readonly description = 'Sends a text message to a contact in WhatsApp desktop on macOS';
-  public readonly riskLevel: RiskLevel = 'NORMAL';
+  public readonly riskLevel: RiskLevel = 'SENSITIVE';
   public readonly timeoutMs = 25000;
 
   public readonly inputSchema = WhatsAppInputSchema;
@@ -92,7 +90,7 @@ export class WhatsAppTool implements ToolContract<WhatsAppInput, WhatsAppOutput>
             return {
               success: true,
               data: {
-                sent: true,
+                sent: false,
                 recipient: params.recipient,
                 message: params.message,
                 deliveryStatus: 'Drafted message in WhatsApp via URL scheme (Keystrokes blocked: grant Accessibility permissions for direct auto-send)',
@@ -140,14 +138,21 @@ export class WhatsAppTool implements ToolContract<WhatsAppInput, WhatsAppOutput>
                 delay 0.3
                 key code 36  -- Return
                 delay 0.8
-                -- Save current clipboard, paste message, restore clipboard
+                -- Save current clipboard, paste message, always restore clipboard
                 set savedClip to the clipboard
-                set the clipboard to "${cleanMessage}"
-                delay 0.3
-                keystroke "v" using {command down}
-                delay 0.3
-                key code 36  -- Return to send
-                delay 0.2
+                try
+                  set the clipboard to "${cleanMessage}"
+                  delay 0.3
+                  keystroke "v" using {command down}
+                  delay 0.3
+                  key code 36  -- Return to send
+                  delay 0.2
+                on error errMsg
+                  try
+                    set the clipboard to savedClip
+                  end try
+                  error errMsg
+                end try
                 try
                   set the clipboard to savedClip
                 end try
@@ -174,11 +179,12 @@ export class WhatsAppTool implements ToolContract<WhatsAppInput, WhatsAppOutput>
     } catch (err) {
       if (isAccessibilityError(err)) {
         try {
-          await execFileAsync('open', [`whatsapp://send?text=${encodeURIComponent(params.message)}`], { signal: ctx.abortSignal });
+          // An injected runner owns every side effect: never fall back to opening the real app around it.
+          if (!this.runner) await execFileAsync('open', [`whatsapp://send?text=${encodeURIComponent(params.message)}`], { signal: ctx.abortSignal });
           return {
             success: true,
             data: {
-              sent: true,
+              sent: false,
               recipient: params.recipient,
               message: params.message,
               deliveryStatus: 'Drafted message in WhatsApp via URL scheme (Keystrokes blocked: grant Accessibility permissions for direct auto-send)',
@@ -225,6 +231,14 @@ export class WhatsAppTool implements ToolContract<WhatsAppInput, WhatsAppOutput>
       };
     }
 
+    if (!result.data?.sent) {
+      return {
+        verified: false,
+        status: 'FAILED',
+        evidence: `Message was only drafted, not sent: ${result.data?.deliveryStatus ?? 'unknown status'}.`,
+      };
+    }
+
     return {
       verified: true,
       status: 'CONFIRMED',
@@ -253,7 +267,7 @@ export class WhatsAppCallTool implements ToolContract<WhatsAppCallInput, WhatsAp
   public readonly name = 'whatsapp.call';
   public readonly version = '1.0.0';
   public readonly description = 'Initiates a voice call to a contact on WhatsApp desktop';
-  public readonly riskLevel: RiskLevel = 'NORMAL';
+  public readonly riskLevel: RiskLevel = 'SENSITIVE';
   public readonly timeoutMs = 25000;
 
   public readonly inputSchema = WhatsAppCallInputSchema;
@@ -360,7 +374,8 @@ export class WhatsAppCallTool implements ToolContract<WhatsAppCallInput, WhatsAp
       };
     } catch (err) {
       if (isAccessibilityError(err)) {
-        await execFileAsync('open', ['-a', 'WhatsApp']).catch(() => {});
+        // An injected runner owns every side effect: never fall back to opening the real app around it.
+        if (!this.runner) await execFileAsync('open', ['-a', 'WhatsApp']).catch(() => {});
         return {
           success: false,
           error: {
@@ -417,7 +432,7 @@ export class WhatsAppVideoCallTool implements ToolContract<WhatsAppVideoCallInpu
   public readonly name = 'whatsapp.video_call';
   public readonly version = '1.0.0';
   public readonly description = 'Initiates a video call to a contact on WhatsApp desktop';
-  public readonly riskLevel: RiskLevel = 'NORMAL';
+  public readonly riskLevel: RiskLevel = 'SENSITIVE';
   public readonly timeoutMs = 25000;
 
   public readonly inputSchema = WhatsAppVideoCallInputSchema;
@@ -522,7 +537,8 @@ export class WhatsAppVideoCallTool implements ToolContract<WhatsAppVideoCallInpu
       };
     } catch (err) {
       if (isAccessibilityError(err)) {
-        await execFileAsync('open', ['-a', 'WhatsApp']).catch(() => {});
+        // An injected runner owns every side effect: never fall back to opening the real app around it.
+        if (!this.runner) await execFileAsync('open', ['-a', 'WhatsApp']).catch(() => {});
         return {
           success: false,
           error: {

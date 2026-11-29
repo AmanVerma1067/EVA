@@ -208,7 +208,7 @@ export class WindowCloseTool implements ToolContract<WindowCloseInput, WindowClo
   public readonly name = 'window.close';
   public readonly version = '1.0.0';
   public readonly description = 'Closes the frontmost window of an application';
-  public readonly riskLevel: RiskLevel = 'NORMAL';
+  public readonly riskLevel: RiskLevel = 'SENSITIVE';
   public readonly timeoutMs = 8000;
   public readonly inputSchema = WindowCloseInputSchema;
   public readonly outputSchema = WindowCloseOutputSchema;

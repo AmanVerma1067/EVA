@@ -406,6 +406,14 @@ function guessUrl(target: string): string {
 }
 ```
 
+#### Status (re-checked 2026-11-29)
+
+| # | Status |
+|---|--------|
+| 1 | Fixed for 7c ("ask claude to <task>" now survives enhancement and reaches `claude.complete_task`). 7a already kept the task; 7b has no task by design. |
+| 2 | Already fixed: neither `PromptEnhancer` nor `AgentBrain` list "on" as an app preposition any more. |
+| 3 | Not fixed, out of scope (needs a web-service name table). |
+
 ---
 
 ### 10. AgentBrain (`core/planner/AgentBrain.ts`)
@@ -418,6 +426,15 @@ function guessUrl(target: string): string {
 | 2 | **No feedback loop — spoke summary is the LAST step's summary only** — In multi-step plans (e.g., open VS Code + review with Claude), `spokenSummary` is overwritten at each step. If step 1 (vscode.open) succeeds and step 2 (claude.review) fails, the user only hears the step 2 failure. Step 1 success is lost. | 🟡 MEDIUM |
 | 3 | **`workspaceRoot` defaults to `process.cwd()`** in ToolRouter (line 61) — This means `resolveDesktopProjectPath` always receives `/Users/aman/Desktop/EVA` as workspace, not the target project. When no `path` param is provided, vscode.open opens EVA itself. | 🟡 MEDIUM |
 | 4 | **Verification failure is invisible to user** — ToolRouter returns `success: verification.verified` (line 288). But verification for most tools either silently returns `true` (catch blocks) or checks wrong process names. The user never knows when something actually fails. | 🔴 CRITICAL |
+
+#### Status (re-checked 2026-11-29)
+
+| # | Status |
+|---|--------|
+| 1 | Already fixed (see 9.2). |
+| 2 | Fixed: when a later step fails, the spoken/text summary now keeps the earlier steps' successes. Successful multi-step plans already joined all summaries. |
+| 3 | Not changed: `workspaceRoot = process.cwd()` is the sandbox root for the fs/git/terminal tools by design, and lives in `ToolRouter`. A no-path `vscode.open` falling back to the workspace is `VSCodeTool` behaviour. |
+| 4 | Not in this change (ToolRouter / per-tool verification). |
 
 ---
 

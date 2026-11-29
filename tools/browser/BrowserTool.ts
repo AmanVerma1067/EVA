@@ -14,6 +14,43 @@ import { ToolContract, RiskLevel, ToolResult, VerificationResult, ExecutionConte
 
 const execFileAsync = promisify(execFile);
 
+const USER_AGENT = 'Mozilla/5.0 (Macintosh) EVA-Agent/1.0';
+const MAX_REDIRECTS = 5;
+
+/** GET a URL as text, following up to 5 redirects and sending a User-Agent. */
+export function fetchHtml(url: string, redirectsLeft = MAX_REDIRECTS): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const client = url.startsWith('https:') ? https : http;
+    const req = client.get(url, { headers: { 'User-Agent': USER_AGENT } }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400 && res.headers.location) {
+        res.resume();
+        if (redirectsLeft <= 0) return reject(new Error('Too many redirects'));
+        let next: string;
+        try {
+          next = new URL(res.headers.location, url).toString();
+        } catch {
+          return reject(new Error('Invalid redirect location'));
+        }
+        return fetchHtml(next, redirectsLeft - 1).then(resolve, reject);
+      }
+      if (status >= 400) {
+        res.resume();
+        return reject(new Error(`HTTP status ${status}`));
+      }
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => (data += chunk));
+      res.on('end', () => resolve(data));
+    });
+    req.on('error', reject);
+    req.setTimeout(10000, () => {
+      req.destroy();
+      reject(new Error('HTTP request timeout'));
+    });
+  });
+}
+
 // ==========================================
 // 1. browser.open
 // ==========================================
@@ -134,24 +171,7 @@ export class BrowserReadPageTool implements ToolContract<BrowserReadPageInput, B
         };
       }
 
-      // Fetch HTML via Node HTTP/HTTPS
-      const html = await new Promise<string>((resolve, reject) => {
-        const client = params.url.startsWith('https:') ? https : http;
-        const req = client.get(params.url, (res) => {
-          if (res.statusCode && res.statusCode >= 400) {
-            return reject(new Error(`HTTP status ${res.statusCode}`));
-          }
-          let data = '';
-          res.setEncoding('utf8');
-          res.on('data', (chunk) => (data += chunk));
-          res.on('end', () => resolve(data));
-        });
-        req.on('error', reject);
-        req.setTimeout(10000, () => {
-          req.destroy();
-          reject(new Error('HTTP request timeout'));
-        });
-      });
+      const html = await fetchHtml(params.url);
 
       // Extract title
       const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);

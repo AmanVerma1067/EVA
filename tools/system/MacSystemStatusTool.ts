@@ -34,6 +34,18 @@ export const MacStatusOutputSchema = z.object({
 export type MacStatusInput = z.infer<typeof MacStatusInputSchema>;
 export type MacStatusOutput = z.infer<typeof MacStatusOutputSchema>;
 
+/** Parses `pmset -g therm` output by value. Only explicit non-nominal readings count as elevated. */
+export function parseThermalElevated(raw: string): boolean {
+  const lower = raw.toLowerCase();
+  const pressure = lower.match(/thermal_pressure\s*=\s*(\w+)/);
+  if (pressure && pressure[1] !== 'nominal') return true;
+  const warning = lower.match(/thermal warning level\s*=\s*(\d+)/);
+  if (warning && parseInt(warning[1], 10) > 0) return true;
+  const limit = lower.match(/cpu_speed_limit\s*=\s*(\d+)/);
+  if (limit && parseInt(limit[1], 10) < 100) return true;
+  return false;
+}
+
 export class MacSystemStatusTool implements ToolContract<MacStatusInput, MacStatusOutput> {
   public readonly name = 'system.mac_status';
   public readonly version = '1.0.0';
@@ -95,16 +107,8 @@ export class MacSystemStatusTool implements ToolContract<MacStatusInput, MacStat
 
       try {
         const { stdout: thermRaw } = await execFileAsync('pmset', ['-g', 'therm'], { signal: ctx.abortSignal });
-        const lowerTherm = thermRaw.toLowerCase();
-        const isExplicitlyNominal = lowerTherm.includes('nominal') || lowerTherm.includes('no thermal warning') || lowerTherm.includes('level = 0');
-        const hasWarning =
-          (lowerTherm.includes('thermal warning level') && !lowerTherm.includes('level = 0') && !lowerTherm.includes('no thermal warning')) ||
-          (lowerTherm.includes('pressure') && !lowerTherm.includes('nominal') && !lowerTherm.includes('no thermal pressure')) ||
-          lowerTherm.includes('thermal_pressure = moderate') ||
-          lowerTherm.includes('thermal_pressure = heavy') ||
-          lowerTherm.includes('thermal_pressure = trapping');
-
-        if (hasWarning && !isExplicitlyNominal) {
+        const elevated = parseThermalElevated(thermRaw);
+        if (elevated) {
           thermalStatus = 'Elevated';
           isNormal = false;
           thermDetails = 'Thermal warning or elevated pressure recorded.';

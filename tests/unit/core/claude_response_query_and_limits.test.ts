@@ -30,12 +30,13 @@ describe('Claude Code Response Inquiries, Memory Tracking & Limit Detection', ()
     memory = new MemoryStore({ filePath: testMemoryFile });
     memory.reset();
     registry = new ToolRegistry();
+    const policyEngine = new PolicyEngine();
     router = new ToolRouter({
       registry,
-      policyEngine: new PolicyEngine(),
+      policyEngine,
       auditLogger: new AuditLogger({ logFilePath: path.resolve(process.cwd(), '.eva/test_audit.json') }),
     });
-    brain = new AgentBrain({ router, promptEnhancer: enhancer, memory });
+    brain = new AgentBrain({ router, promptEnhancer: enhancer, memory, policyEngine });
   });
 
   describe('Disambiguation: Claude Code vs VS Code', () => {
@@ -119,6 +120,7 @@ describe('Claude Code Response Inquiries, Memory Tracking & Limit Detection', ()
         sessionId: 'sess-1',
         deviceId: 'dev-1',
         speakResponse: false,
+        onApprovalRequired: async () => true, // claude.review_project is SENSITIVE
       });
 
       expect(reviewGoal.responseSpeech).toContain('Claude Code reported you have hit your weekly limit.');
@@ -153,6 +155,7 @@ describe('Claude Code Response Inquiries, Memory Tracking & Limit Detection', ()
         sessionId: 'sess-2',
         deviceId: 'dev-2',
         speakResponse: false,
+        onApprovalRequired: async () => true, // claude.review_project is SENSITIVE
       });
 
       // Step 2: User asks "What did Claude code say?"

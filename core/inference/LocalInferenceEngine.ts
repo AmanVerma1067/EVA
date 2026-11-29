@@ -11,14 +11,19 @@ export interface LocalInferenceConfig {
   baseUrl?: string;
   defaultModel?: string;
   timeoutMs?: number;
+  /** Off by default. When true, results are fabricated and carry isSimulated: true. */
   enableSimulationFallback?: boolean;
 }
+
+export const OLLAMA_INSTALL_HINT = 'brew install ollama && ollama serve';
 
 export interface LocalModelInfo {
   name: string;
   sizeBytes: number;
   modifiedAt: string;
   digest: string;
+  /** True only when fabricated by the explicit simulation fallback. */
+  isSimulated?: boolean;
   details?: {
     format?: string;
     family?: string;
@@ -39,12 +44,14 @@ export interface LocalGenerateRequest {
 export interface LocalGenerateResponse {
   text: string;
   model: string;
-  promptTokens: number;
-  completionTokens: number;
+  /** Ollama prompt_eval_count / eval_count exactly as reported; absent when Ollama did not report them (never estimated). */
+  promptTokens?: number;
+  completionTokens?: number;
   totalDurationMs: number;
   loadDurationMs?: number;
   evalDurationMs?: number;
-  tokensPerSecond: number;
+  /** eval_count / eval_duration, both as reported by Ollama; absent otherwise. */
+  tokensPerSecond?: number;
   isSimulated: boolean;
 }
 
@@ -59,7 +66,7 @@ export class LocalInferenceEngine {
     this.baseUrl = config.baseUrl || 'http://127.0.0.1:11434';
     this.defaultModel = config.defaultModel || 'llama3';
     this.timeoutMs = config.timeoutMs || 10000;
-    this.enableSimulationFallback = config.enableSimulationFallback ?? true;
+    this.enableSimulationFallback = config.enableSimulationFallback ?? false;
     this.logger = rootLogger.child('eva:local-inference');
   }
 
@@ -79,6 +86,8 @@ export class LocalInferenceEngine {
     baseUrl: string;
     version?: string;
     activeModels: number;
+    status: 'RUNNING' | 'NOT RUNNING';
+    hint?: string;
     error?: string;
   }> {
     const controller = new AbortController();
@@ -101,6 +110,7 @@ export class LocalInferenceEngine {
         baseUrl: this.baseUrl,
         version: data.version || 'unknown',
         activeModels: models.length,
+        status: 'RUNNING',
       };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -109,6 +119,8 @@ export class LocalInferenceEngine {
         online: false,
         baseUrl: this.baseUrl,
         activeModels: 0,
+        status: 'NOT RUNNING',
+        hint: OLLAMA_INSTALL_HINT,
         error: msg,
       };
     } finally {
@@ -172,6 +184,7 @@ export class LocalInferenceEngine {
             sizeBytes: 4661224676,
             modifiedAt: new Date().toISOString(),
             digest: 'sha256:simulate_local_offline_model_weights',
+            isSimulated: true,
             details: {
               format: 'gguf',
               family: 'llama',
@@ -184,6 +197,7 @@ export class LocalInferenceEngine {
             sizeBytes: 4920709632,
             modifiedAt: new Date().toISOString(),
             digest: 'sha256:simulate_deepseek_r1_local_weights',
+            isSimulated: true,
             details: {
               format: 'gguf',
               family: 'deepseek',
@@ -246,19 +260,17 @@ export class LocalInferenceEngine {
       };
 
       const durationMs = Date.now() - startTime;
-      const completionTokens = data.eval_count ?? Math.ceil(data.response.length / 4);
-      const promptTokens = data.prompt_eval_count ?? Math.ceil(req.prompt.length / 4);
-      const tokensPerSecond = durationMs > 0 ? (completionTokens / (durationMs / 1000)) : 0;
+      const tokensPerSecond = data.eval_count && data.eval_duration ? Math.round((data.eval_count / (data.eval_duration / 1e9)) * 10) / 10 : undefined;
 
       return {
         text: data.response,
         model: data.model || model,
-        promptTokens,
-        completionTokens,
+        promptTokens: data.prompt_eval_count,
+        completionTokens: data.eval_count,
         totalDurationMs: durationMs,
         loadDurationMs: data.load_duration ? Math.round(data.load_duration / 1e6) : undefined,
         evalDurationMs: data.eval_duration ? Math.round(data.eval_duration / 1e6) : undefined,
-        tokensPerSecond: Math.round(tokensPerSecond * 10) / 10,
+        tokensPerSecond,
         isSimulated: false,
       };
     } catch (err: unknown) {
@@ -284,8 +296,9 @@ export class LocalInferenceEngine {
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
 
     let accumulatedText = '';
-    let promptTokens = Math.ceil(req.prompt.length / 4);
-    let completionTokens = 0;
+    let promptTokens: number | undefined;
+    let completionTokens: number | undefined;
+    let evalDuration: number | undefined;
 
     try {
       const payload: Record<string, unknown> = {
@@ -336,16 +349,17 @@ export class LocalInferenceEngine {
               done?: boolean;
               prompt_eval_count?: number;
               eval_count?: number;
+              eval_duration?: number;
             };
 
             if (chunk.response) {
               accumulatedText += chunk.response;
-              completionTokens++;
               yield chunk.response;
             }
 
             if (chunk.prompt_eval_count) promptTokens = chunk.prompt_eval_count;
             if (chunk.eval_count) completionTokens = chunk.eval_count;
+            if (chunk.eval_duration) evalDuration = chunk.eval_duration;
           } catch {
             // Ignore partial malformed json
           }
@@ -353,7 +367,7 @@ export class LocalInferenceEngine {
       }
 
       const durationMs = Date.now() - startTime;
-      const tps = durationMs > 0 ? completionTokens / (durationMs / 1000) : 0;
+      const tps = completionTokens && evalDuration ? Math.round((completionTokens / (evalDuration / 1e9)) * 10) / 10 : undefined;
 
       return {
         text: accumulatedText,
@@ -361,7 +375,7 @@ export class LocalInferenceEngine {
         promptTokens,
         completionTokens,
         totalDurationMs: durationMs,
-        tokensPerSecond: Math.round(tps * 10) / 10,
+        tokensPerSecond: tps,
         isSimulated: false,
       };
     } catch (err: unknown) {
@@ -398,21 +412,15 @@ export class LocalInferenceEngine {
     } else if (prompt.includes('refactor') || prompt.includes('code')) {
       text = 'Refactor verification complete: 0 syntax errors, 100% test pass rate, and zero leaked secrets.';
     } else {
-      text = `[Local Offline Inference Engine] Processed prompt "${req.prompt.slice(0, 50)}..." via ${req.model || this.defaultModel} in offline mode.`;
+      text = `[SIMULATED] Processed prompt "${req.prompt.slice(0, 50)}..." via ${req.model || this.defaultModel} in offline mode.`;
     }
 
-    const durationMs = Math.max(12, Date.now() - startTime);
-    const completionTokens = Math.ceil(text.length / 4);
-    const promptTokens = Math.ceil(req.prompt.length / 4);
-    const tps = Math.round((completionTokens / (durationMs / 1000 || 0.05)) * 10) / 10;
+    const durationMs = Date.now() - startTime;
 
     return {
       text,
-      model: req.model || `${this.defaultModel}-simulated`,
-      promptTokens,
-      completionTokens,
+      model: `${req.model || this.defaultModel} (SIMULATED)`,
       totalDurationMs: durationMs,
-      tokensPerSecond: Math.min(85, tps),
       isSimulated: true,
     };
   }

@@ -16,3 +16,7 @@ Thumbs.db
 bin/eva-voice-capture
 bin/eva-vision
 
+
+# EVA demo runs: generated projects and raw Claude Code streams (evidence stays on disk, outside EVA's own index)
+docs/demo/*/work/
+docs/demo/*/raw/

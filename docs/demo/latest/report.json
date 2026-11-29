@@ -1,0 +1,460 @@
+{
+  "generatedAt": "2026-11-29T18:41:34.984Z",
+  "repoRoot": "/Users/aman/Major/EVA",
+  "model": "claude default",
+  "live": false,
+  "runs": 0,
+  "machines": "offline-only",
+  "machineA": {
+    "hostHash": "22e26d48",
+    "os": "Darwin 25.6.0 arm64",
+    "cpu": "Apple M2",
+    "node": "v22.23.2",
+    "claude": "unknown"
+  },
+  "repoSource": {
+    "chars": 1308774,
+    "lines": 32765,
+    "files": 163
+  },
+  "tasks": [
+    {
+      "task": {
+        "id": "explain-audit-chain",
+        "title": "Explain audit-log hash chain verification",
+        "kind": "explain",
+        "prompt": "Explain how the audit log hash chain is written and verified in this repo (AuditLogger, verifyChainIntegrity, verifyAuditFile). Which fields are hashed, and what happens when an entry has been tampered with? Name the files and functions involved."
+      },
+      "pack": {
+        "chars": 19704,
+        "lines": 426,
+        "files": 6,
+        "prepMs": 155
+      },
+      "pairs": [],
+      "stats": [
+        {
+          "metric": "tokensTotal",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "inputTotal",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "peakContext",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "costUsd",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "timeMs",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "turns",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        }
+      ]
+    },
+    {
+      "task": {
+        "id": "bugfix-sensitive-approval",
+        "title": "Find how a SENSITIVE tool could run without approval",
+        "kind": "bugfix",
+        "prompt": "Investigate whether a tool with riskLevel SENSITIVE could ever execute without an explicit human approval in this repo (look at PolicyEngine and the code path that executes tools). If you find a gap, explain the root cause and propose the smallest fix as a diff. Do not edit files."
+      },
+      "pack": {
+        "chars": 26501,
+        "lines": 599,
+        "files": 20,
+        "prepMs": 59
+      },
+      "pairs": [],
+      "stats": [
+        {
+          "metric": "tokensTotal",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "inputTotal",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "peakContext",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "costUsd",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "timeMs",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "turns",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        }
+      ]
+    },
+    {
+      "task": {
+        "id": "feature-docker-ps-tool",
+        "title": "Add a READ-risk tool that lists running docker containers",
+        "kind": "feature",
+        "prompt": "Add a new READ-risk tool that lists running docker containers, following the existing tool pattern in tools/ (ToolContract, execute, verify, registration). Show the exact files and code you would add. Do not edit files."
+      },
+      "pack": {
+        "chars": 23693,
+        "lines": 510,
+        "files": 10,
+        "prepMs": 44
+      },
+      "pairs": [],
+      "stats": [
+        {
+          "metric": "tokensTotal",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "inputTotal",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "peakContext",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "costUsd",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "timeMs",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "turns",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        }
+      ],
+      "yagni": {
+        "step": "CODEBASE_REUSE",
+        "decision": "REUSE",
+        "recommendation": "Import and reuse 'FileReadTool' from tools/filesystem/FileReadTool.ts:27 instead of writing a new helper."
+      }
+    },
+    {
+      "task": {
+        "id": "feature-date-picker",
+        "title": "Add a reminder date picker to the web UI",
+        "kind": "feature",
+        "prompt": "Add a date picker next to the text command form in the EVA web UI (getVoiceUIHtml in src/server.ts) so the user can choose a date for a reminder. Show the code you would add. Do not edit files."
+      },
+      "pack": {
+        "chars": 24490,
+        "lines": 601,
+        "files": 10,
+        "prepMs": 43
+      },
+      "pairs": [],
+      "stats": [
+        {
+          "metric": "tokensTotal",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "inputTotal",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "peakContext",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "costUsd",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "timeMs",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "turns",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        }
+      ],
+      "yagni": {
+        "step": "NATIVE_PLATFORM",
+        "decision": "PLATFORM",
+        "recommendation": "Use the native browser feature 'HTML': <input type=\"date\">."
+      }
+    },
+    {
+      "task": {
+        "id": "improve-policy-risk",
+        "title": "Improve how PolicyEngine decides risk levels",
+        "kind": "bugfix",
+        "prompt": "Review how PolicyEngine decides risk levels and what it does for each tier (READ, NORMAL, SENSITIVE, CRITICAL). Suggest one concrete improvement that makes the decision more robust, and show the change as a diff. Do not edit files."
+      },
+      "pack": {
+        "chars": 22399,
+        "lines": 583,
+        "files": 7,
+        "prepMs": 44
+      },
+      "pairs": [],
+      "stats": [
+        {
+          "metric": "tokensTotal",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "inputTotal",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "peakContext",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "costUsd",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "timeMs",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        },
+        {
+          "metric": "turns",
+          "n": 0,
+          "cmp": null,
+          "note": "no valid pairs"
+        }
+      ]
+    }
+  ],
+  "repo": {
+    "deadCode": {
+      "deletableLoc": 24,
+      "byKind": {
+        "import": {
+          "count": 8,
+          "loc": 3
+        },
+        "local": {
+          "count": 18,
+          "loc": 11
+        },
+        "parameter": {
+          "count": 44,
+          "loc": 0
+        },
+        "export": {
+          "count": 258,
+          "loc": 10
+        }
+      },
+      "filesAnalyzed": 104,
+      "findings": 328
+    },
+    "duplicates": {
+      "duplicatedLoc": 888,
+      "blocks": 83
+    },
+    "review": {
+      "avgScore": 86.9,
+      "files": 104,
+      "worst": [
+        {
+          "file": "core/planner/AgentBrain.ts",
+          "score": 10
+        },
+        {
+          "file": "src/index.ts",
+          "score": 40
+        },
+        {
+          "file": "core/context/ASTSymbolParser.ts",
+          "score": 45
+        },
+        {
+          "file": "src/cli.ts",
+          "score": 45
+        },
+        {
+          "file": "core/orchestrator/EnvironmentInspector.ts",
+          "score": 46
+        }
+      ]
+    },
+    "gate": {
+      "passed": true,
+      "checks": [
+        {
+          "name": "typecheck",
+          "blocking": true,
+          "passed": true,
+          "details": "tsc --noEmit clean",
+          "ms": 1798
+        },
+        {
+          "name": "code-review",
+          "blocking": true,
+          "passed": true,
+          "details": "59 file(s), avg score 85/100, worst core/planner/AgentBrain.ts 10/100; pre-existing debt (not blocking): 16 file(s)",
+          "ms": 765
+        },
+        {
+          "name": "secret-scan",
+          "blocking": true,
+          "passed": true,
+          "details": "91 file(s) scanned (test fixtures excluded), none found",
+          "ms": 11
+        },
+        {
+          "name": "dead-code",
+          "blocking": true,
+          "passed": true,
+          "details": "209 finding(s), 9 deletable LOC (imports 0, locals 8, params 30, unused exports 171)",
+          "ms": 1188
+        },
+        {
+          "name": "duplicates",
+          "blocking": false,
+          "passed": true,
+          "details": "83 duplicate block(s), 888 duplicated LOC (informational)",
+          "ms": 61
+        }
+      ],
+      "testsRan": false
+    }
+  },
+  "warnings": [],
+  "headlines": [
+    {
+      "label": "Measured comparison",
+      "value": "No measured comparison yet: run `eva demo --live`",
+      "tag": "MEASURED",
+      "note": "offline report: only exact counts below"
+    },
+    {
+      "label": "EVA prep time",
+      "value": "43 to 155 ms",
+      "tag": "MEASURED",
+      "note": "wall time to build the pack, per task"
+    },
+    {
+      "label": "EVA pack size (characters)",
+      "value": "19,704 to 26,501",
+      "tag": "EXACT COUNT",
+      "note": "426 to 601 lines, from 6 to 20 files; per task"
+    },
+    {
+      "label": "Repo source size (characters)",
+      "value": "1,308,774",
+      "tag": "EXACT COUNT",
+      "note": "32,765 lines in 163 indexed source files"
+    },
+    {
+      "label": "Deletable dead code",
+      "value": "24 LOC",
+      "tag": "EXACT COUNT",
+      "note": "328 findings in 104 files"
+    },
+    {
+      "label": "Duplicated code",
+      "value": "888 LOC",
+      "tag": "EXACT COUNT",
+      "note": "83 duplicate blocks"
+    },
+    {
+      "label": "Average review score (EVA rubric)",
+      "value": "86.9/100",
+      "tag": "MEASURED",
+      "note": "104 source files, EVA's own AST-based rubric"
+    },
+    {
+      "label": "Quality gate",
+      "value": "PASS",
+      "tag": "MEASURED",
+      "note": "tests not run (use --tests)"
+    }
+  ],
+  "methods": [
+    "Source of truth: Claude Code's own usage reports (Claude's real tokenizer). No token count in this report is calculated from characters, and no baseline agent is simulated.",
+    "Flags, identical for every run on both sides and both machines: `claude -p <prompt> --output-format stream-json --verbose --no-session-persistence --restricted --strict-mcp-config --tools Read,Grep,Glob [--model <m>]`. cwd = the repo, stdin closed, prompt passed as an argument, per-run timeout 5 min. --restricted ignores user/project settings (no hooks or plugins), --strict-mcp-config loads no MCP servers.",
+    "WITHOUT EVA prompt = the task prompt alone. WITH EVA prompt = the task prompt + blank line + the EVA context pack. The two prompts differ only by the pack.",
+    "Per run: inputTotal = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens (from result.usage; total input tokens processed across all turns, independent of caching).",
+    "Per run: tokensTotal = inputTotal + usage.output_tokens.",
+    "Per run: peakContext = max over unique assistant messages of (input_tokens + cache_creation_input_tokens + cache_read_input_tokens), the largest context window occupancy in any single turn. Assistant events are deduplicated by message.id (last usage kept). If modelUsage[model].contextWindow is reported, peakContextPct = peakContext / contextWindow x 100.",
+    "Per run: firstTurnInput = the same sum for the first unique assistant message. costUsd = total_cost_usd, timeMs = duration_ms, turns = num_turns, toolCalls = count of tool_use blocks across unique assistant messages.",
+    "A run is valid only if is_error is false and inputTotal > 0. Invalid runs are listed and excluded from every statistic (with their pair partner).",
+    "Exact pack size in tokens: for a pair whose two prompts differ ONLY by the EVA context block, packTokensExact = firstTurnInput(with EVA) - firstTurnInput(without EVA). Reported per pair, with mean and range per task.",
+    "Pairing: pair r of task i = run r without EVA and run r with EVA. On a single machine the side that runs first alternates every run (run 1 without first), recorded per pair.",
+    "Statistics (core/evaluation/Stats.ts), per metric: difference d_r = without_r - with_r; savings p_r = (1 - with_r / without_r) x 100 per pair; ratio-of-sums savings = (1 - sum(with) / sum(without)) x 100. Mean, sample standard deviation (n - 1 denominator), standard error = SD / sqrt(n), 95% confidence interval = mean +/- t(0.975, n - 1) x SE, with t from the standard Student-t table (between table rows the next lower df is used: slightly wider, conservative). Significant = the 95% CI excludes 0. With n = 1 the value is shown with \"no confidence interval\". Overall rows pool all valid pairs across tasks (savings % is scale-free; the pooled means are dominated by larger tasks).",
+    "Exact counts: characters = JavaScript string length of the text; lines = newline-separated lines (a trailing newline adds none). EVA pack files = distinct files with code in the pack (repo-map lines excluded). Repo source = indexed source files (ts/js/py/go/java/rb, up to 300KB each). EVA prep time is wall-clock milliseconds.",
+    "Answer quality is NOT scored automatically. Compare the saved answers side by side in the HTML report and judge them yourself.",
+    "Repo-level: dead code = TypeScript unused diagnostics plus unimported exports; duplicates = repeated code blocks; review score = EVA's own AST-based CodeReviewAuditor rubric over non-test files (not an external standard); quality gate = EVA QualityGate (tests only with --tests)."
+  ]
+}

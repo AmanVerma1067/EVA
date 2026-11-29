@@ -9,8 +9,10 @@ import * as os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ToolRouter, ToolDispatchOutput } from '../tools/ToolRouter.js';
+import type { ToolRegistry } from '../tools/ToolRegistry.js';
+import { LLMPlanner } from './LLMPlanner.js';
 import { VoiceSystem } from '../../voice/VoiceSystem.js';
-import { PromptEnhancer, EnhancedPromptResult, WEB_DOMAIN_REGEX, mentionsVSCode } from './PromptEnhancer.js';
+import { PromptEnhancer, mentionsWhatsApp, EnhancedPromptResult, WEB_DOMAIN_REGEX, mentionsVSCode } from './PromptEnhancer.js';
 import { MemoryStore } from '../memory/MemoryStore.js';
 import { rootLogger } from '../logger/Logger.js';
 import { normalizeMacAppName } from '../../tools/application/AppLaunchTool.js';
@@ -18,7 +20,6 @@ import { PolicyEngine } from '../../security/policy/PolicyEngine.js';
 import { findClaudeCli, CLAUDE_LIMIT_REGEX } from '../../tools/claude/ClaudeCodeTool.js';
 import { OrchestratorPipeline } from '../orchestrator/OrchestratorPipeline.js';
 import { TokenBudgetRadar } from '../context/TokenBudgetRadar.js';
-import { ASTSymbolParser } from '../context/ASTSymbolParser.js';
 import { YagniDecisionLadder } from '../pragmatic/YagniDecisionLadder.js';
 import { CodeReviewAuditor } from '../pragmatic/CodeReviewAuditor.js';
 import { SelfHealingLoop } from '../refactor/SelfHealingLoop.js';
@@ -43,6 +44,8 @@ export interface AgentStepPlan {
   thought: string;
   toolName: string;
   parameters: Record<string, unknown>;
+  /** Which planner produced this step. */
+  source?: 'rules' | 'llm:claude' | 'llm:ollama';
 }
 
 export interface AgentGoalResponse {
@@ -70,6 +73,7 @@ export class AgentBrain {
   private yagniLadder: YagniDecisionLadder;
   private reviewAuditor: CodeReviewAuditor;
   private selfHealingLoop: SelfHealingLoop;
+  private llmPlanner?: LLMPlanner;
   private logger = rootLogger.child('brain');
   private lastExecution?: {
     toolName: string;
@@ -93,8 +97,13 @@ export class AgentBrain {
     yagniLadder?: YagniDecisionLadder;
     reviewAuditor?: CodeReviewAuditor;
     selfHealingLoop?: SelfHealingLoop;
+    /** Tool registry for the LLM planner; defaults to the router's. */
+    registry?: ToolRegistry;
+    llmPlanner?: LLMPlanner;
   }) {
     this.router = options.router;
+    const registry = options.registry ?? options.router.getRegistry?.();
+    this.llmPlanner = options.llmPlanner ?? (registry ? new LLMPlanner({ registry }) : undefined);
     this.voice = options.voice ?? new VoiceSystem();
     this.promptEnhancer = options.promptEnhancer ?? new PromptEnhancer();
     this.memory = options.memory;
@@ -450,10 +459,90 @@ Speak or type anytime!`;
     }
   }
 
+  /** Splits a compound goal into clauses (outside quotes) on " and then ", ", then ", ";" and " and ". */
+  public splitClauses(goal: string): string[] {
+    const quoted: string[] = [];
+    const masked = goal.replace(/(["'])(?:(?!\1).)*\1/g, (m) => `\u0000${quoted.push(m) - 1}\u0000`);
+    return masked
+      .split(/\s+and then\s+|\s*,\s*then\s+|\s*;\s*|\s+and\s+/i)
+      .map((c) => c.replace(/\u0000(\d+)\u0000/g, (_, i) => quoted[+i]).trim())
+      .filter(Boolean);
+  }
+
   /**
-   * Translates natural language goal into structured tool steps
+   * Rules-only decomposition. Returns one segment per clause (empty steps = rules could not parse it).
+   * The whole-goal rules (which handle fixed compounds such as "open X in vs code and review with claude")
+   * win unless every clause parses and the clause plans cover strictly more tools than the whole-goal plan
+   * (or, with fillGaps, some clauses parse and the rest can go to the LLM).
    */
+  private planByRules(goal: string, enhance: boolean, fillGaps = false): Array<{ clause: string; steps: AgentStepPlan[] }> {
+    const parse = (text: string): AgentStepPlan[] => {
+      const enhanced = enhance ? this.parseClause(this.promptEnhancer.enhance(text).enhancedPrompt) : [];
+      const steps = enhanced.length ? enhanced : this.parseClause(text);
+      return steps.map((st) => ({ ...st, source: 'rules' as const }));
+    };
+    const whole = parse(goal);
+    const clauses = this.splitClauses(goal);
+    if (clauses.length < 2) return [{ clause: goal, steps: whole }];
+
+    const segments = clauses.map((clause) => ({ clause, steps: parse(clause) }));
+    const allParsed = segments.every((sg) => sg.steps.length > 0);
+    if (allParsed) {
+      const wholeTools = new Set(whole.map((st) => st.toolName));
+      const clauseTools = new Set(segments.flatMap((sg) => sg.steps.map((st) => st.toolName)));
+      const covers = [...wholeTools].every((t) => clauseTools.has(t)) && clauseTools.size > wholeTools.size;
+      if (whole.length === 0 || covers) return segments;
+    }
+    // Partial parse: with an LLM available to fill the gaps keep clause granularity so an unparsed
+    // clause is not silently dropped; rules-only callers keep the whole-goal plan.
+    if (whole.length > 0 && !(fillGaps && segments.some((sg) => sg.steps.length > 0))) return [{ clause: goal, steps: whole }];
+    return segments;
+  }
+
+  /** Translates a natural language goal into tool steps using rules only (compound goals are decomposed). */
   public parseGoalToPlan(goal: string): AgentStepPlan[] {
+    return this.planByRules(goal, false).flatMap((sg) => sg.steps);
+  }
+
+  /** LLM planner for one clause; steps are tagged with the backend. Never executes anything. */
+  private async planByLLM(clause: string): Promise<AgentStepPlan[]> {
+    if (!this.llmPlanner || this.llmPlanner.getMode() === 'off') return [];
+    const res = await this.llmPlanner.plan(clause);
+    if (res.error) this.logger.warn(`LLM planner unavailable: ${res.error}`);
+    for (const r of res.rejected) this.logger.warn(`LLM planner dropped step '${r.toolName}': ${r.reason}`);
+    if (res.usage && (res.usage.inputTokens || res.usage.outputTokens)) {
+      // Only what the backend reported; local Ollama costs $0.
+      this.tokenRadar.recordRealUsage({
+        model: res.backend === 'claude' ? 'claude-code-cli' : 'ollama-local',
+        inputTokens: res.usage.inputTokens ?? 0,
+        outputTokens: res.usage.outputTokens ?? 0,
+        cacheReadTokens: res.usage.cacheReadTokens,
+        cacheWriteTokens: res.usage.cacheWriteTokens,
+        costUsd: res.backend === 'claude' ? res.usage.costUsd ?? 0 : 0,
+        durationMs: res.usage.durationMs,
+      });
+    }
+    const source = res.backend === 'ollama' ? 'llm:ollama' : 'llm:claude';
+    return res.steps.map((st) => ({ ...st, source }));
+  }
+
+  /**
+   * Rules first, per clause; the LLM planner only fills clauses the rules could not parse.
+   * Used by both `eva ask` (executeGoal) and `eva plan`. Plans only, never executes.
+   * With llmWhenUnparsed=false, a goal where no rule matched returns [] so the caller can try dialogue first.
+   */
+  public async planGoal(goal: string, opts: { llmWhenUnparsed?: boolean } = {}): Promise<AgentStepPlan[]> {
+    const segments = this.planByRules(goal, true, this.llmPlanner?.getMode() !== undefined && this.llmPlanner.getMode() !== 'off');
+    if (!segments.some((sg) => sg.steps.length > 0)) {
+      return opts.llmWhenUnparsed === false || this.isDialogueQuery(goal) ? [] : this.planByLLM(goal);
+    }
+    const plan: AgentStepPlan[] = [];
+    for (const sg of segments) plan.push(...(sg.steps.length ? sg.steps : await this.planByLLM(sg.clause)));
+    return plan;
+  }
+
+
+  private parseClause(goal: string): AgentStepPlan[] {
     if (this.isDialogueQuery(goal)) {
       return [];
     }
@@ -667,9 +756,10 @@ Speak or type anytime!`;
     }
 
     // ==========================================
-    // 3. WhatsApp Voice/Video Calls & Messaging
+    // 3. WhatsApp Voice/Video Calls & Messaging: only when the user names WhatsApp
     // ==========================================
-    if (text.includes('video call') || text.includes('videocall') || text.includes('facetime')) {
+    const namesWhatsApp = mentionsWhatsApp(text);
+    if (namesWhatsApp && (text.includes('video call') || text.includes('videocall'))) {
       const vidMatch = goal.match(/(?:video\s*call|videocall|facetime)\s+(?:with\s+|to\s+)?(.+?)(?:\s+(?:on|in|via)\s+whatsapp)?[.?]?$/i);
       let recipient = vidMatch ? vidMatch[1].trim().replace(/[.?]+$/, '') : 'contact';
       recipient = recipient.replace(/^(?:with|to)\s+/i, '').replace(/\s+(?:on|in|via)\s+whatsapp$/i, '').trim();
@@ -683,7 +773,7 @@ Speak or type anytime!`;
       ];
     }
 
-    if ((text.includes('call') || text.includes('phone')) && !text.includes('claude') && !text.includes('recall')) {
+    if (namesWhatsApp && (text.includes('call') || text.includes('phone')) && !text.includes('claude') && !text.includes('recall')) {
       const callMatch = goal.match(/(?:(?:start\s+(?:a\s+)?(?:whatsapp\s+)?(?:voice\s+)?call|call|calling|phone|voice\s*call))\s+(?:with\s+|to\s+)?(.+?)(?:\s+(?:on|in|via)\s+whatsapp)?[.?]?$/i);
       let recipient = callMatch ? callMatch[1].trim().replace(/[.?]+$/, '') : 'contact';
       recipient = recipient.replace(/^(?:with|to)\s+/i, '').replace(/\s+(?:on|in|via)\s+whatsapp$/i, '').trim();
@@ -699,7 +789,7 @@ Speak or type anytime!`;
 
     const msgQuoteMatch = goal.match(/(?:send\s+whatsapp\s+message|send\s+message|send|message|text)\s+["'](.+?)["']\s+to\s+([a-zA-Z0-9 ._-]+?)[.?]?$/i);
     const whatsappMatch = msgQuoteMatch || goal.match(/(?:send|message|text)\s+['"]?(.+?)['"]?\s+to\s+([a-zA-Z0-9 ._-]+?)(?:\s+(?:in|on|via)\s+whatsapp)?[.?]?$/i);
-    if (whatsappMatch) {
+    if (namesWhatsApp && whatsappMatch) {
       let message = (msgQuoteMatch ? msgQuoteMatch[1] : whatsappMatch[1]).trim();
       let recipient = (msgQuoteMatch ? msgQuoteMatch[2] : whatsappMatch[2]).trim().replace(/[.?]+$/, '');
       recipient = recipient.replace(/\s+(?:in|on|via)\s+whatsapp$/i, '').trim();
@@ -1314,10 +1404,7 @@ Speak or type anytime!`;
     }
 
     // Generate plan from enhanced prompt (fallback to raw if needed)
-    let plan = this.parseGoalToPlan(enhanced.enhancedPrompt);
-    if (plan.length === 0) {
-      plan = this.parseGoalToPlan(request.goal);
-    }
+    let plan = await this.planGoal(request.goal, { llmWhenUnparsed: false });
 
     if (plan.length === 0) {
       const dialogueRes = await this.handleDialogueQuery(request.goal, request.speakResponse);
@@ -1337,6 +1424,10 @@ Speak or type anytime!`;
         };
       }
 
+      plan = await this.planByLLM(request.goal);
+    }
+
+    if (plan.length === 0) {
       const msg = `I understood "${request.goal}". I'm EVA, your Mac AI assistant. I can open desktop projects in VS Code, coordinate Claude Code, check Mac system health, launch apps, or run terminal commands. What would you like to accomplish?`;
       if (request.speakResponse) {
         await this.voice.speak("I'm ready to assist with your Mac or coding projects.");
@@ -1361,7 +1452,7 @@ Speak or type anytime!`;
     const accumulatedText: string[] = [];
 
     for (const step of plan) {
-      this.logger.info(`Executing step: ${step.thought} using tool '${step.toolName}'`);
+      this.logger.info(`Executing step [${step.source ?? 'rules'}]: ${step.thought} using tool '${step.toolName}'`);
 
       let result = await this.router.dispatch({
         toolName: step.toolName,
@@ -1374,17 +1465,16 @@ Speak or type anytime!`;
       // Handle interactive Policy Engine Approval for SENSITIVE/CRITICAL actions
       if (
         !result.success &&
-        result.error?.code === 'POLICY_DENIED' &&
-        result.error.message.includes('requires explicit human confirmation') &&
+        // ToolRouter returns HUMAN_APPROVAL_REQUIRED (with the request id) for SENSITIVE/CRITICAL tools.
+        result.error?.code === 'HUMAN_APPROVAL_REQUIRED' &&
         request.onApprovalRequired &&
         this.policyEngine
       ) {
-        const pending = Array.from((this.policyEngine as any).pendingApprovals?.values?.() ?? []).pop() as any;
-        const requestId = pending?.requestId;
+        const requestId = (result.error.details as Record<string, unknown> | undefined)?.approvalRequestId as string | undefined;
         if (requestId) {
           const approved = await request.onApprovalRequired({
             toolName: step.toolName,
-            riskLevel: pending.riskLevel ?? 'SENSITIVE',
+            riskLevel: this.router.getRegistry().get(step.toolName)?.riskLevel ?? 'SENSITIVE',
             parameters: step.parameters,
             requestId,
           });
@@ -1429,6 +1519,11 @@ Speak or type anytime!`;
         } else {
           spokenSummary = 'Action failed.';
           responseText = 'Action failed.';
+        }
+        if (accumulatedSpoken.length) {
+          // Keep what already succeeded instead of reporting only the failing step.
+          spokenSummary = [...accumulatedSpoken, spokenSummary].join(' ');
+          responseText = [...accumulatedText, responseText].join('\n\n');
         }
         this.recordExecution(step.toolName, request.goal, result, spokenSummary, responseText);
         break;
@@ -1548,16 +1643,21 @@ Speak or type anytime!`;
         responseText = spokenSummary;
       } else if (step.toolName === 'context.budget') {
         const data = result.data as any;
-        spokenSummary = `Total tokens used: ${data?.sessionTotalTokens ?? 0} costing $${data?.costUsd ?? 0} USD.`;
+        spokenSummary = `Total tokens used: ${data?.sessionTotalTokens ?? 0} costing $${data?.costUsd ?? 0} as reported.`;
         responseText = `${data?.gauge ?? ''}\n• Input Tokens: ${data?.inputTokens?.toLocaleString?.() ?? data?.inputTokens}\n• Output Tokens: ${data?.outputTokens?.toLocaleString?.() ?? data?.outputTokens}\n• Daily Limit: ${data?.dailyLimit?.toLocaleString?.() ?? data?.dailyLimit} (${data?.usagePercentage}% consumed)\n• Remaining: ${data?.remainingTokens?.toLocaleString?.() ?? data?.remainingTokens} tokens`;
       } else if (step.toolName === 'context.analyze') {
         const data = result.data as any;
-        spokenSummary = `Context analysis for ${data?.filePath} achieved ${data?.reductionPercentage}% token reduction.`;
-        responseText = `Context Analysis (${data?.filePath}):\n• Original Tokens: ${data?.originalTokens}\n• Sliced Tokens: ${data?.slicedTokens} (${data?.reductionPercentage}% reduction, ${data?.tokensSaved} tokens saved)\n• Symbols Indexed: ${data?.symbolsCount}\n\nHigh-Signal Context Slice:\n${data?.contextSlice}`;
+        if (data?.mode === 'repo') {
+          spokenSummary = `Built a context pack of ${data?.slicedChars} characters from ${data?.repo?.files} files.`;
+          responseText = `Context Pack (${data?.filePath}):\n• Pack: ${data?.slicedChars} chars, ${data?.slicedLines} lines from ${data?.repo?.files} files (${data?.repo?.items} items)\n• Time: ${data?.repo?.totalMs} ms\n\n${data?.contextSlice}`;
+        } else {
+          spokenSummary = `Context analysis for ${data?.filePath}: ${data?.slicedChars} of ${data?.originalChars} characters (${data?.charReductionPct}% fewer).`;
+          responseText = `Context Analysis (${data?.filePath}):\n• Original: ${data?.originalChars} chars, ${data?.originalLines} lines\n• Slice: ${data?.slicedChars} chars, ${data?.slicedLines} lines (${data?.charReductionPct}% fewer characters)\n• Symbols Indexed: ${data?.symbolsCount}\n\nHigh-Signal Context Slice:\n${data?.contextSlice}`;
+        }
       } else if (step.toolName === 'pragmatic.yagni_eval') {
         const data = result.data as any;
         spokenSummary = `YAGNI evaluation: ${data?.decision} at step ${data?.step} (${data?.stepName}). ${data?.approved ? 'Approved' : 'Rejected'}.`;
-        responseText = `Ponytail YAGNI Decision: ${data?.decision} (Step ${data?.step}: ${data?.stepName})\n• Status: ${data?.approved ? 'APPROVED' : 'REJECTED'}\n• Mode: ${data?.mode}\n• Rationale: ${data?.rationale}\n• Suggested Approach: ${data?.suggestedApproach}\n• LOC Budget: ${data?.locBudget} lines\n${data?.warnings?.length ? `• Warnings: ${data.warnings.join('; ')}\n` : ''}${data?.remediation ? `• Remediation: ${data.remediation}` : ''}`.trim();
+        responseText = `Ponytail YAGNI Decision: ${data?.decision} (Step ${data?.step}: ${data?.stepName})\n• Status: ${data?.approved ? 'APPROVED' : 'REJECTED'}\n• Mode: ${data?.mode}\n• Rationale: ${data?.rationale}\n• Suggested Approach: ${data?.suggestedApproach}\n• LOC Budget (guideline): ${data?.locBudget} lines\n${data?.warnings?.length ? `• Warnings: ${data.warnings.join('; ')}\n` : ''}${data?.remediation ? `• Remediation: ${data.remediation}` : ''}`.trim();
       } else if (step.toolName === 'code.review') {
         const data = result.data as any;
         spokenSummary = `Code review for ${data?.filePath || 'target'} scored ${data?.score} out of 100, verdict ${data?.verdict}.`;
@@ -1584,14 +1684,6 @@ Speak or type anytime!`;
     if (request.speakResponse !== false) {
       await this.voice.speak(spokenSummary);
     }
-
-    const inputTokens = ASTSymbolParser.estimateTokens(request.goal + ' ' + (enhanced?.enhancedPrompt ?? ''));
-    const outputTokens = ASTSymbolParser.estimateTokens((responseText || spokenSummary) + ' ' + spokenSummary);
-    this.tokenRadar.recordUsage({
-      inputTokens,
-      outputTokens,
-      taskId: request.taskId || request.sessionId,
-    });
 
     return {
       goal: request.goal,

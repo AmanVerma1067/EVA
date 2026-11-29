@@ -10,6 +10,7 @@ import { SessionManager } from '../core/session/SessionManager.js';
 import { PolicyEngine } from '../security/policy/PolicyEngine.js';
 import { AuditLogger } from '../security/audit/AuditLogger.js';
 import { ToolRegistry } from '../core/tools/ToolRegistry.js';
+import { CapabilityPermissions } from '../security/permissions/CapabilityPermissions.js';
 import { ToolRouter } from '../core/tools/ToolRouter.js';
 import { VoiceSystem } from '../voice/VoiceSystem.js';
 import { TerminalVoiceListener } from '../voice/TerminalVoiceListener.js';
@@ -44,7 +45,7 @@ import { BrowserOpenTool, BrowserReadPageTool } from '../tools/browser/BrowserTo
 import { RemindersAddTool } from '../tools/system/RemindersTool.js';
 import { MacSystemStatusTool } from '../tools/system/MacSystemStatusTool.js';
 import { ContextAnalyzeTool, ContextBudgetTool } from '../tools/developer/ContextTools.js';
-import { PragmaticYagniTool, CodeReviewTool } from '../tools/developer/PragmaticTools.js';
+import { PragmaticYagniTool, CodeReviewTool, DeadCodeTool, QualityGateTool } from '../tools/developer/PragmaticTools.js';
 import { SelfHealingRefactorTool } from '../tools/developer/RefactorTools.js';
 import { CompanionStatusTool, RemoteApproveTool } from '../tools/developer/CompanionTools.js';
 import { BenchmarkRunTool, LocalInferenceStatusTool } from '../tools/developer/BenchmarkTools.js';
@@ -155,6 +156,8 @@ export function createEvaRuntime(options?: { voiceEnabled?: boolean }): EvaRunti
   const reviewAuditor = new CodeReviewAuditor();
   registry.register(new PragmaticYagniTool({ ladder: yagniLadder }));
   registry.register(new CodeReviewTool({ auditor: reviewAuditor }));
+  registry.register(new DeadCodeTool());
+  registry.register(new QualityGateTool());
 
   // Phase 20 Autonomous Self-Healing Refactor Tools
   const selfHealingLoop = new SelfHealingLoop({ homeManager: home, yagniLadder, reviewAuditor });
@@ -169,7 +172,7 @@ export function createEvaRuntime(options?: { voiceEnabled?: boolean }): EvaRunti
 
   // Phase 22 Academic Benchmark & Local Inference Tools
   const benchmarkSuite = new AcademicBenchmarkSuite();
-  const localInference = new LocalInferenceEngine({ enableSimulationFallback: true });
+  const localInference = new LocalInferenceEngine();
   registry.register(new BenchmarkRunTool(benchmarkSuite));
   registry.register(new LocalInferenceStatusTool(localInference));
 
@@ -182,6 +185,7 @@ export function createEvaRuntime(options?: { voiceEnabled?: boolean }): EvaRunti
     registry,
     policyEngine,
     auditLogger,
+    permissions: new CapabilityPermissions({ homeManager: home }),
   });
 
   const memory = new MemoryStore({ filePath: home.getDirectoryPath('memory') + '/memory.json' });
@@ -259,7 +263,7 @@ async function processInputGoal(
   if (line === 'help') {
     console.log('\nAvailable Commands & Natural Language Usage:');
     console.log('  [SPACEBAR]                    Hold or press spacebar to speak any voice command');
-    console.log('  <Natural English sentence>    e.g. "calling shivam on whatsapp", "videocall mom", "review project with claude"');
+    console.log('  <Natural English sentence>    e.g. "calling shivam on whatsapp", "videocall mom on whatsapp", "review project with claude"');
     console.log('  voice on / voice off          Toggle spoken audio responses');
     console.log('  voice test                    Speak a short audio test through the selected Mac output');
     console.log('  tools                         List all registered tools & risk tiers');
@@ -384,12 +388,7 @@ async function processInputGoal(
     sessionId: session.sessionId,
     deviceId: device.deviceId,
     speakResponse: runtime.voice.isEnabled(),
-    onApprovalRequired: async ({ toolName, riskLevel, parameters }) => {
-      console.log(`\n⚠️  [EVA Policy Engine] Tool '${toolName}' (${riskLevel}) requires confirmation.`);
-      console.log(`   Parameters: ${JSON.stringify(parameters)}`);
-      console.log(`   ✓ Local operator approved execution of '${toolName}'.\n`);
-      return true;
-    },
+    onApprovalRequired: (info) => askOperatorApproval(info),
   });
 
   if (goalResponse.enhanced && goalResponse.enhanced.enhancedPrompt !== line) {
@@ -414,6 +413,32 @@ async function processInputGoal(
   } else {
     console.log(`\n🗣️  EVA: "${goalResponse.responseText}"\n`);
   }
+}
+
+/** Set while an approval question is waiting for a single keypress in the raw-mode shell. */
+let pendingKeyAnswer: ((answer: string) => void) | null = null;
+
+/**
+ * Asks the human at the terminal to approve a SENSITIVE/CRITICAL tool call. Default: No.
+ * Non-TTY stdin (pipes, scripts) always denies, since nobody can answer.
+ */
+export async function askOperatorApproval(
+  info: { toolName: string; riskLevel: string; parameters: unknown },
+  io: { isTTY: boolean; ask: (question: string) => Promise<string> } = {
+    isTTY: !!process.stdin.isTTY,
+    ask: (q) => new Promise((resolve) => {
+      process.stdout.write(`\n${q} `);
+      pendingKeyAnswer = (a) => { pendingKeyAnswer = null; process.stdout.write(`${a}\n`); resolve(a); };
+    }),
+  },
+): Promise<boolean> {
+  const question = `Approve '${info.toolName}' (${info.riskLevel}) with params ${JSON.stringify(info.parameters)}? [y/N]`;
+  if (!io.isTTY) {
+    console.log(`\n[EVA Policy Engine] ${question} -> denied (no interactive terminal).`);
+    return false;
+  }
+  const answer = (await io.ask(question)).trim().toLowerCase();
+  return answer === 'y' || answer === 'yes';
 }
 
 export async function runInteractiveShell(runtime: EvaRuntime): Promise<void> {
@@ -493,6 +518,12 @@ export async function runInteractiveShell(runtime: EvaRuntime): Promise<void> {
           renderPrompt();
           return;
         }
+      }
+
+      // An approval question owns the keyboard: 'y' approves, anything else denies.
+      if (pendingKeyAnswer) {
+        pendingKeyAnswer(key?.ctrl || key?.name === 'escape' ? 'n' : (str ?? ''));
+        return;
       }
 
       if (isProcessing) return;
