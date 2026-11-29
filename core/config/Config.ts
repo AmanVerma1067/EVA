@@ -4,34 +4,65 @@ import { EvaHomeManager } from '../distribution/EvaHomeManager.js';
 
 const DEFAULT_EVA_HOME = new EvaHomeManager().getBasePath();
 
+const DEFAULT_SERVER = {
+  host: '127.0.0.1',
+  port: 8765,
+  tlsEnabled: false,
+};
+
+const DEFAULT_SECURITY = {
+  sessionTtlMs: 12 * 60 * 60 * 1000, // 12 hours
+  pairingPinTtlMs: 5 * 60 * 1000, // 5 minutes
+  maxApprovalWaitMs: 30 * 1000, // 30 seconds
+  nonceWindowMs: 30 * 1000, // 30 seconds
+};
+
+const DEFAULT_AGENT = {
+  maxTaskDurationMs: 10 * 60 * 1000, // 10 minutes
+  maxToolCallsPerTask: 50,
+  maxConsecutiveRetries: 3,
+  toolTimeoutDefaultMs: 30 * 1000, // 30 seconds
+};
+
+const DEFAULT_STORAGE = {
+  dataDir: DEFAULT_EVA_HOME,
+  auditLogPath: path.join(DEFAULT_EVA_HOME, 'audit', 'audit.log'),
+  databasePath: path.join(DEFAULT_EVA_HOME, 'state', 'eva.sqlite'),
+  trustedDevicesPath: path.join(DEFAULT_EVA_HOME, 'config', 'trusted_devices.json'),
+};
+
+const DEFAULT_WORKSPACE = {
+  allowedRoots: [process.cwd()],
+};
+
 export const ConfigSchema = z.object({
   environment: z.enum(['development', 'test', 'production']).default('development'),
   server: z.object({
-    host: z.string().default('127.0.0.1'),
-    port: z.number().int().min(1024).max(65535).default(8765),
-    tlsEnabled: z.boolean().default(false),
-  }).default({}),
+    host: z.string().default(DEFAULT_SERVER.host),
+    port: z.number().int().min(1024).max(65535).default(DEFAULT_SERVER.port),
+    tlsEnabled: z.boolean().default(DEFAULT_SERVER.tlsEnabled),
+  }).default(DEFAULT_SERVER),
   security: z.object({
-    sessionTtlMs: z.number().int().positive().default(12 * 60 * 60 * 1000), // 12 hours
-    pairingPinTtlMs: z.number().int().positive().default(5 * 60 * 1000), // 5 minutes
-    maxApprovalWaitMs: z.number().int().positive().default(30 * 1000), // 30 seconds
-    nonceWindowMs: z.number().int().positive().default(30 * 1000), // 30 seconds
-  }).default({}),
+    sessionTtlMs: z.number().int().positive().default(DEFAULT_SECURITY.sessionTtlMs),
+    pairingPinTtlMs: z.number().int().positive().default(DEFAULT_SECURITY.pairingPinTtlMs),
+    maxApprovalWaitMs: z.number().int().positive().default(DEFAULT_SECURITY.maxApprovalWaitMs),
+    nonceWindowMs: z.number().int().positive().default(DEFAULT_SECURITY.nonceWindowMs),
+  }).default(DEFAULT_SECURITY),
   agent: z.object({
-    maxTaskDurationMs: z.number().int().positive().default(10 * 60 * 1000), // 10 minutes
-    maxToolCallsPerTask: z.number().int().positive().default(50),
-    maxConsecutiveRetries: z.number().int().positive().default(3),
-    toolTimeoutDefaultMs: z.number().int().positive().default(30 * 1000), // 30 seconds
-  }).default({}),
+    maxTaskDurationMs: z.number().int().positive().default(DEFAULT_AGENT.maxTaskDurationMs),
+    maxToolCallsPerTask: z.number().int().positive().default(DEFAULT_AGENT.maxToolCallsPerTask),
+    maxConsecutiveRetries: z.number().int().positive().default(DEFAULT_AGENT.maxConsecutiveRetries),
+    toolTimeoutDefaultMs: z.number().int().positive().default(DEFAULT_AGENT.toolTimeoutDefaultMs),
+  }).default(DEFAULT_AGENT),
   storage: z.object({
-    dataDir: z.string().default(DEFAULT_EVA_HOME),
-    auditLogPath: z.string().default(path.join(DEFAULT_EVA_HOME, 'audit', 'audit.log')),
-    databasePath: z.string().default(path.join(DEFAULT_EVA_HOME, 'state', 'eva.sqlite')),
-    trustedDevicesPath: z.string().default(path.join(DEFAULT_EVA_HOME, 'config', 'trusted_devices.json')),
-  }).default({}),
+    dataDir: z.string().default(DEFAULT_STORAGE.dataDir),
+    auditLogPath: z.string().default(DEFAULT_STORAGE.auditLogPath),
+    databasePath: z.string().default(DEFAULT_STORAGE.databasePath),
+    trustedDevicesPath: z.string().default(DEFAULT_STORAGE.trustedDevicesPath),
+  }).default(DEFAULT_STORAGE),
   workspace: z.object({
-    allowedRoots: z.array(z.string()).default([process.cwd()]),
-  }).default({}),
+    allowedRoots: z.array(z.string()).default(DEFAULT_WORKSPACE.allowedRoots),
+  }).default(DEFAULT_WORKSPACE),
 });
 
 export type EvaConfig = z.infer<typeof ConfigSchema>;

@@ -5,7 +5,11 @@
   "type": "module",
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",
-  "files": ["dist", "bin", "README.md"],
+  "files": [
+    "dist",
+    "bin",
+    "README.md"
+  ],
   "bin": {
     "eva": "./bin/eva"
   },
@@ -17,24 +21,30 @@
     "test:watch": "vitest",
     "test:unit": "vitest run tests/unit",
     "test:security": "vitest run tests/security",
-    "test:live": "tsx scripts/live_test.ts",
     "voice": "tsx src/server.ts",
     "start": "tsx src/index.ts",
     "cli": "tsx src/cli.ts",
     "doctor": "tsx src/cli.ts doctor",
     "prepack": "npm run build"
   },
-  "keywords": ["ai", "agent", "macos", "linux", "cli", "automation"],
+  "keywords": [
+    "ai",
+    "agent",
+    "macos",
+    "linux",
+    "cli",
+    "automation"
+  ],
   "author": "EVA Team",
   "license": "MIT",
   "dependencies": {
     "typescript": "^5.5.4",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.5.0",
     "tsx": "^4.19.0",
     "typescript": "^5.5.4",
-    "vitest": "^2.0.5"
+    "vitest": "^5.1.2"
   }
 }

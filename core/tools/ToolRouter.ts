@@ -98,7 +98,8 @@ export class ToolRouter {
     // 3. Schema Validation via Zod
     const schemaValidation = tool.inputSchema.safeParse(input.parameters);
     if (!schemaValidation.success) {
-      const validationIssues = schemaValidation.error.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join('; ');
+      const issues = schemaValidation.error.issues;
+      const validationIssues = issues.map((e) => `${e.path.join('.')}: ${e.message}`).join('; ');
       const errorMsg = `Input parameter schema validation failed: ${validationIssues}`;
 
       this.auditLogger.record({
@@ -116,7 +117,7 @@ export class ToolRouter {
           code: 'VALIDATION_FAILED',
           message: errorMsg,
           category: 'recoverable',
-          details: schemaValidation.error.errors,
+          details: { issues },
         },
         metrics: { durationMs: Date.now() - startTime, timestamp: startTime },
       };
