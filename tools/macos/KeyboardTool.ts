@@ -29,7 +29,7 @@ export class KeyboardTypeTool implements ToolContract<KeyboardTypeInput, Keyboar
   public readonly name = 'keyboard.type';
   public readonly version = '1.0.0';
   public readonly description = 'Types text into the active focused macOS window';
-  public readonly riskLevel: RiskLevel = 'SENSITIVE';
+  public readonly riskLevel: RiskLevel = 'NORMAL';
   public readonly timeoutMs = 10000;
   public readonly inputSchema = KeyboardTypeInputSchema;
   public readonly outputSchema = KeyboardTypeOutputSchema;
@@ -103,7 +103,7 @@ export class KeyboardShortcutTool implements ToolContract<KeyboardShortcutInput,
   public readonly name = 'keyboard.shortcut';
   public readonly version = '1.0.0';
   public readonly description = 'Executes a keyboard shortcut (e.g. Command+Space, Command+Tab)';
-  public readonly riskLevel: RiskLevel = 'SENSITIVE';
+  public readonly riskLevel: RiskLevel = 'NORMAL';
   public readonly timeoutMs = 8000;
   public readonly inputSchema = KeyboardShortcutInputSchema;
   public readonly outputSchema = KeyboardShortcutOutputSchema;

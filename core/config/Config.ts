@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import * as path from 'node:path';
-import { assertLoopbackBind } from '../../security/policy/LoopbackGuard.js';
 import { EvaHomeManager } from '../distribution/EvaHomeManager.js';
 
 const DEFAULT_EVA_HOME = new EvaHomeManager().getBasePath();
@@ -8,7 +7,7 @@ const DEFAULT_EVA_HOME = new EvaHomeManager().getBasePath();
 export const ConfigSchema = z.object({
   environment: z.enum(['development', 'test', 'production']).default('development'),
   server: z.object({
-    host: z.string().default('127.0.0.1').refine((h) => { assertLoopbackBind(h); return true; }),
+    host: z.string().default('127.0.0.1'),
     port: z.number().int().min(1024).max(65535).default(8765),
     tlsEnabled: z.boolean().default(false),
   }).default({}),

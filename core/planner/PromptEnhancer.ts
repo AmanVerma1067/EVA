@@ -6,9 +6,6 @@
 
 import { normalizeMacAppName } from '../../tools/application/AppLaunchTool.js';
 
-/** Messaging tools act only when the user's own words name the app. "call mom" or "send X to Y" alone never open WhatsApp. */
-export const mentionsWhatsApp = (text: string): boolean => /\bwhats\s?app\b/i.test(text);
-
 export interface EnhancedPromptResult {
   originalText: string;
   enhancedPrompt: string;
@@ -143,8 +140,8 @@ export class PromptEnhancer {
       };
     }
 
-    // 2. Intent: WhatsApp video call, only when the user names WhatsApp ("video call shivam on whatsapp")
-    if (mentionsWhatsApp(lower) && (lower.includes('video call') || lower.includes('videocall'))) {
+    // 2. Intent: Video Call ("videocalling anyone on whatsapp", "video call shivam", "facetime mom")
+    if (lower.includes('video call') || lower.includes('videocall') || lower.includes('facetime')) {
       let recipient = 'contact';
       const match = cleaned.match(/(?:video\s*call(?:ing)?|videocall(?:ing)?|facetime)\s+(?:with\s+|to\s+)?(.+?)(?:\s+(?:on|in|via)\s+whatsapp)?[.?]?$/i);
       if (match && match[1]) {
@@ -164,8 +161,8 @@ export class PromptEnhancer {
       };
     }
 
-    // 3. Intent: WhatsApp voice call, only when the user names WhatsApp ("calling shivam on whatsapp")
-    if (mentionsWhatsApp(lower) && (lower.includes('call') || lower.includes('phone')) && !lower.includes('claude') && !lower.includes('recall')) {
+    // 3. Intent: Voice Call ("calling anyone on whatsapp", "call shivam", "voice call")
+    if ((lower.includes('call') || lower.includes('phone')) && !lower.includes('claude') && !lower.includes('recall')) {
       let recipient = 'contact';
       const match = cleaned.match(/(?:call(?:ing)?|phone|voice\s*call(?:ing)?)\s+(?:with\s+|to\s+)?(.+?)(?:\s+(?:on|in|via)\s+whatsapp)?[.?]?$/i);
       if (match && match[1]) {
@@ -186,7 +183,7 @@ export class PromptEnhancer {
     }
 
     // 4. Intent: WhatsApp Message ("send message to priya saying hello")
-    const msgMatch = !mentionsWhatsApp(cleaned) ? null : cleaned.match(/(?:send(?:ing|ong)?|message|messaging|text|texting|tell)\s+(?:a\s+message\s+to\s+|to\s+)?([a-zA-Z0-9 ._-]+?)\s+(?:saying\s+|that\s+|['"])(.+?)['"]?(?:\s+(?:in|on|via)\s+whatsapp)?$/i)
+    const msgMatch = cleaned.match(/(?:send(?:ing|ong)?|message|messaging|text|texting|tell)\s+(?:a\s+message\s+to\s+|to\s+)?([a-zA-Z0-9 ._-]+?)\s+(?:saying\s+|that\s+|['"])(.+?)['"]?(?:\s+(?:in|on|via)\s+whatsapp)?$/i)
       || cleaned.match(/(?:send(?:ing|ong)?|message|messaging|text|texting)\s+['"]?(.+?)['"]?\s+to\s+([a-zA-Z0-9 ._-]+?)(?:\s+(?:in|on|via)\s+whatsapp)?$/i);
 
     if (msgMatch) {
@@ -416,16 +413,12 @@ export class PromptEnhancer {
         }
       }
       if (projectName) entities.filePath = projectName;
-      // Preserve the task text ("ask claude to <task>") so the planner does not fall back to a generic prompt.
-      const taskText = cleaned.match(/(?:call claude to|ask claude to)\s+['"]?(.+?)['"]?$/i)?.[1]?.trim().replace(/[.?]+$/, '');
-      if (taskText) entities.taskDescription = taskText;
-      const taskTail = taskText ? `ask claude to ${taskText}` : 'complete task with Claude Code.';
       refinements.push(`Identified compound developer workflow: Open ${projectName || 'project'} in VS Code and complete task with Claude Code`);
       return {
         originalText: original,
         enhancedPrompt: projectName
-          ? `Open project ${projectName} in Visual Studio Code and ${taskTail}`
-          : `Open project in Visual Studio Code and ${taskTail}`,
+          ? `Open project ${projectName} in Visual Studio Code and complete task with Claude Code.`
+          : 'Open project in Visual Studio Code and complete task with Claude Code.',
         intentCategory: 'DEVELOPER',
         entities,
         refinements,

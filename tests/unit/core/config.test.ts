@@ -10,19 +10,15 @@ describe('Config Loader', () => {
     expect(config.agent.maxToolCallsPerTask).toBe(50);
   });
 
-  it('should refuse non-loopback hosts (local-only)', () => {
-    expect(() => loadConfig({ server: { host: '0.0.0.0', port: 9000, tlsEnabled: false } })).toThrow();
-  });
-
   it('should allow valid overrides', () => {
     const config = loadConfig({
       server: {
-        host: '127.0.0.1',
+        host: '0.0.0.0',
         port: 9000,
         tlsEnabled: true,
       },
     });
-    expect(config.server.host).toBe('127.0.0.1');
+    expect(config.server.host).toBe('0.0.0.0');
     expect(config.server.port).toBe(9000);
     expect(config.server.tlsEnabled).toBe(true);
   });

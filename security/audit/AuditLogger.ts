@@ -42,43 +42,6 @@ export interface AuditLoggerOptions {
   sink?: (record: AuditRecord) => void;
 }
 
-function calculateHash(data: Omit<AuditRecord, 'recordHash'>): string {
-  const payload = JSON.stringify({
-    id: data.id,
-    timestamp: data.timestamp,
-    state: data.state,
-    toolName: data.toolName,
-    sessionId: data.sessionId,
-    deviceId: data.deviceId,
-    taskId: data.taskId,
-    parameters: data.parameters,
-    previousHash: data.previousHash,
-  });
-  return crypto.createHash('sha256').update(payload).digest('hex');
-}
-
-/**
- * Re-reads a JSONL audit file and verifies the SHA-256 hash chain.
- * `brokenAtLine` is 1-based. A missing file is an empty, valid chain.
- */
-export function verifyAuditFile(filePath: string): { valid: boolean; entries: number; brokenAtLine?: number } {
-  if (!fs.existsSync(filePath)) return { valid: true, entries: 0 };
-  const lines = fs.readFileSync(filePath, 'utf-8').split('\n').filter((l) => l.trim());
-  let prev = 'GENESIS_BLOCK';
-  for (let i = 0; i < lines.length; i++) {
-    try {
-      const { recordHash, ...data } = JSON.parse(lines[i]) as AuditRecord;
-      if (data.previousHash !== prev || recordHash !== calculateHash(data)) {
-        return { valid: false, entries: lines.length, brokenAtLine: i + 1 };
-      }
-      prev = recordHash;
-    } catch {
-      return { valid: false, entries: lines.length, brokenAtLine: i + 1 };
-    }
-  }
-  return { valid: true, entries: lines.length };
-}
-
 export class AuditLogger {
   private logFilePath?: string;
   private sink?: (record: AuditRecord) => void;
@@ -94,14 +57,22 @@ export class AuditLogger {
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
-      // Continue the existing chain across restarts so the file stays verifiable.
-      try {
-        const last = fs.readFileSync(this.logFilePath, 'utf-8').trimEnd().split('\n').pop();
-        if (last) this.lastHash = (JSON.parse(last) as AuditRecord).recordHash;
-      } catch {
-        // no file yet (or unreadable last line, which verifyAuditFile will flag)
-      }
     }
+  }
+
+  private calculateHash(data: Omit<AuditRecord, 'recordHash'>): string {
+    const payload = JSON.stringify({
+      id: data.id,
+      timestamp: data.timestamp,
+      state: data.state,
+      toolName: data.toolName,
+      sessionId: data.sessionId,
+      deviceId: data.deviceId,
+      taskId: data.taskId,
+      parameters: data.parameters,
+      previousHash: data.previousHash,
+    });
+    return crypto.createHash('sha256').update(payload).digest('hex');
   }
 
   public record(entry: {
@@ -140,7 +111,7 @@ export class AuditLogger {
       previousHash: this.lastHash,
     };
 
-    const recordHash = calculateHash(partialRecord);
+    const recordHash = this.calculateHash(partialRecord);
     const fullRecord: AuditRecord = {
       ...partialRecord,
       recordHash,
@@ -175,7 +146,7 @@ export class AuditLogger {
         return false;
       }
       const { recordHash, ...data } = rec;
-      const expectedHash = calculateHash(data);
+      const expectedHash = this.calculateHash(data);
       if (recordHash !== expectedHash) {
         return false;
       }

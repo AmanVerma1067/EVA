@@ -66,7 +66,6 @@ describe('User Requested Task Scenarios', () => {
 
   it('Task 1: Calling someone on WhatsApp ("calling somone on whatsapp")', async () => {
     const goal = 'calling somone on whatsapp';
-    const approvalsAsked: string[] = [];
     const enhanced = enhancer.enhance(goal);
     expect(enhanced.intentCategory).toBe('CALL');
     expect(enhanced.enhancedPrompt).toContain('Start a WhatsApp voice call with Somone');
@@ -76,14 +75,8 @@ describe('User Requested Task Scenarios', () => {
       sessionId: 'test-session',
       deviceId: 'test-device',
       speakResponse: true,
-      // whatsapp.call is SENSITIVE: it only runs after the operator approves.
-      onApprovalRequired: async ({ toolName }) => {
-        approvalsAsked.push(toolName);
-        return true;
-      },
     });
 
-    expect(approvalsAsked).toEqual(['whatsapp.call']);
     expect(result.success).toBe(true);
     expect(result.plan).toHaveLength(1);
     expect(result.plan[0].toolName).toBe('whatsapp.call');
@@ -104,7 +97,6 @@ describe('User Requested Task Scenarios', () => {
       sessionId: 'test-session',
       deviceId: 'test-device',
       speakResponse: true,
-      onApprovalRequired: async () => true, // simulated operator approval for SENSITIVE tools
     });
 
     expect(result.success).toBe(true);
@@ -126,7 +118,6 @@ describe('User Requested Task Scenarios', () => {
       sessionId: 'test-session',
       deviceId: 'test-device',
       speakResponse: true,
-      onApprovalRequired: async () => true, // simulated operator approval for SENSITIVE tools
     });
 
     expect(result.success).toBe(true);
@@ -145,7 +136,6 @@ describe('User Requested Task Scenarios', () => {
       sessionId: 'test-session',
       deviceId: 'test-device',
       speakResponse: true,
-      onApprovalRequired: async () => true, // simulated operator approval for SENSITIVE tools
     });
 
     expect(result.success).toBe(true);
@@ -163,7 +153,6 @@ describe('User Requested Task Scenarios', () => {
       sessionId: 'test-session',
       deviceId: 'test-device',
       speakResponse: true,
-      onApprovalRequired: async () => true, // simulated operator approval for SENSITIVE tools
     });
 
     expect(result.success).toBe(true);

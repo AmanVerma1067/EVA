@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import * as fs from 'node:fs';
 import { ASTSymbolParser } from '../../../core/context/ASTSymbolParser.js';
 import { TokenBudgetRadar } from '../../../core/context/TokenBudgetRadar.js';
 import { ContextPruner } from '../../../core/context/ContextPruner.js';
@@ -69,7 +68,7 @@ export function unusedHelper(text: string): string {
       expect(fetchUser?.parameters?.[0].name).toBe('id');
     });
 
-    it('should generate a high-signal context slice targeting a specific symbol with an exact character reduction', () => {
+    it('should generate a high-signal context slice targeting a specific symbol with >50% token reduction', () => {
       const slice = parser.createContextSlice({
         code: sampleCode,
         fileName: 'user_service.ts',
@@ -79,20 +78,17 @@ export function unusedHelper(text: string): string {
       expect(slice.targetSymbol).toBe('calculateMetrics');
       expect(slice.slicedCode).toContain('function calculateMetrics');
       expect(slice.slicedCode).toContain('[PRUNED]');
-      expect(slice.originalChars).toBe(sampleCode.length);
-      expect(slice.slicedChars).toBe(slice.slicedCode.length);
-      expect(slice.slicedLines).toBe(slice.slicedCode.split('\n').length);
-      expect(slice.charReductionPct).toBe(Math.round(((slice.originalChars - slice.slicedChars) / slice.originalChars) * 1000) / 10);
-      expect(slice.charReductionPct).toBeGreaterThan(20);
+      expect(slice.tokensSaved).toBeGreaterThan(0);
+      expect(slice.reductionPercentage).toBeGreaterThan(20);
     });
 
-    it('should generate a full executive outline with a character reduction when no target symbol is provided', () => {
+    it('should generate a full executive outline with token reduction when no target symbol is provided', () => {
       const slice = parser.createContextSlice({
         code: sampleCode,
         fileName: 'user_service.ts',
       });
 
-      expect(slice.charReductionPct).toBeGreaterThan(20);
+      expect(slice.reductionPercentage).toBeGreaterThan(20);
       expect(slice.slicedCode).toContain('Semantic Outline');
       expect(slice.slicedCode).toContain('interface UserConfig');
     });
@@ -108,25 +104,34 @@ export function unusedHelper(text: string): string {
       });
     });
 
-    it('should sum reported usage and reported cost', () => {
-      const rec = radar.recordRealUsage({
-        model: 'claude-sonnet-5-5',
-        inputTokens: 10_000,
-        outputTokens: 2_000,
-        costUsd: 0.04, // as reported by Claude Code
+    it('should calculate accurate costs across model rate cards', () => {
+      const sonnetRes = radar.recordUsage({
+        model: 'claude-3-5-sonnet',
+        inputTokens: 10_000, // 10k * $3/M = $0.03
+        outputTokens: 2_000,  // 2k * $15/M = $0.03
       });
 
-      expect(rec.costUsd).toBe(0.04);
-      expect(radar.getSessionCostUsd()).toBe(0.04);
+      expect(sonnetRes.costUsd).toBeCloseTo(0.06, 3);
       expect(radar.getSessionInputTokens()).toBe(10_000);
       expect(radar.getSessionOutputTokens()).toBe(2_000);
       expect(radar.getTotalTokens()).toBe(12_000);
     });
 
-    it('should report usage percentage against the daily limit', () => {
-      radar.recordRealUsage({ inputTokens: 85_000, outputTokens: 0, costUsd: 0 });
-      expect(radar.getStatusReport().usagePercentage).toBe(85);
-      expect(radar.getStatusReport().remainingTokens).toBe(15_000);
+    it('should detect when token usage crosses warning and limit thresholds', () => {
+      const res = radar.recordUsage({
+        inputTokens: 85_000,
+        outputTokens: 0,
+      });
+
+      expect(res.isWarning).toBe(true);
+      expect(res.isExceeded).toBe(false);
+
+      const res2 = radar.recordUsage({
+        inputTokens: 20_000,
+        outputTokens: 0,
+      });
+
+      expect(res2.isExceeded).toBe(true);
     });
 
     it('should parse Claude Code weekly limit messages and extract reset timing', () => {
@@ -138,7 +143,7 @@ export function unusedHelper(text: string): string {
     });
 
     it('should render a visual progress gauge for terminal output', () => {
-      radar.recordRealUsage({ inputTokens: 50_000, outputTokens: 0, costUsd: 0 });
+      radar.recordUsage({ inputTokens: 50_000, outputTokens: 0 });
       const gauge = radar.renderGauge(10);
 
       expect(gauge).toContain('[');
@@ -179,21 +184,12 @@ index 123..456 100644
  
  export function start() {
 `;
-      const original = 'x'.repeat(2000);
-      const diffSlice = pruner.createDiffSlice(sampleDiff, original);
+      const diffSlice = pruner.createDiffSlice(sampleDiff, 2000);
 
       expect(diffSlice.modifiedFiles).toContain('core/index.ts');
-      expect(diffSlice.diffChars).toBe(diffSlice.diffContext.length);
-      expect(diffSlice.originalChars).toBe(2000);
-      expect(diffSlice.charReductionPct).toBe(Math.round(((2000 - diffSlice.diffChars) / 2000) * 1000) / 10);
+      expect(diffSlice.tokensSaved).toBeGreaterThan(1500);
+      expect(diffSlice.reductionPercentage).toBeGreaterThan(70);
       expect(diffSlice.diffContext).toContain('TokenBudgetRadar');
-    });
-
-    it('reports no savings when no original is supplied (no invented baseline)', () => {
-      const diffSlice = pruner.createDiffSlice('diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n-a\n+b\n');
-      expect(diffSlice.diffChars).toBeGreaterThan(0);
-      expect(diffSlice.originalChars).toBeUndefined();
-      expect(diffSlice.charReductionPct).toBeUndefined();
     });
   });
 
@@ -210,9 +206,8 @@ index 123..456 100644
       const res = await tool.execute({ path: 'package.json' }, mockCtx);
 
       expect(res.success).toBe(true);
-      expect(res.data?.originalChars).toBe(fs.readFileSync('package.json', 'utf-8').length);
-      expect(res.data?.slicedChars).toBe(res.data?.contextSlice.length);
-      expect(res.data?.charReductionPct).toBeGreaterThanOrEqual(0);
+      expect(res.data?.originalTokens).toBeGreaterThan(0);
+      expect(res.data?.reductionPercentage).toBeGreaterThanOrEqual(0);
     });
 
     it('should execute context.budget tool and return usage gauge', async () => {

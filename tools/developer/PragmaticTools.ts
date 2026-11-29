@@ -5,12 +5,10 @@
 
 import { z } from 'zod';
 import * as path from 'node:path';
+import * as fs from 'node:fs';
 import { ToolContract, RiskLevel, ToolResult, VerificationResult, ExecutionContext } from '../../core/tools/ToolContract.js';
-import { YagniDecisionLadder } from '../../core/pragmatic/YagniDecisionLadder.js';
+import { YagniDecisionLadder, YagniEvaluationResult } from '../../core/pragmatic/YagniDecisionLadder.js';
 import { CodeReviewAuditor, CodeReviewResult } from '../../core/pragmatic/CodeReviewAuditor.js';
-import { findDeadCode } from '../../core/pragmatic/DeadCodeFinder.js';
-import { findDuplicates } from '../../core/pragmatic/DuplicateFinder.js';
-import { runQualityGate } from '../../core/pragmatic/QualityGate.js';
 
 // ==========================================
 // 1. pragmatic.yagni_eval
@@ -31,9 +29,7 @@ export const PragmaticYagniOutputSchema = z.object({
   approved: z.boolean(),
   rationale: z.string(),
   suggestedApproach: z.string(),
-  /** Guideline cap on lines of new code (a rule, not a measurement). */
   locBudget: z.number(),
-  matches: z.array(z.object({ name: z.string(), file: z.string(), line: z.number(), sharedTerms: z.number() })).optional(),
   warnings: z.array(z.string()),
   remediation: z.string().optional(),
 });
@@ -123,16 +119,8 @@ export const CodeReviewOutputSchema = z.object({
     blankLines: z.number(),
     functionCount: z.number(),
     complexityScore: z.number(),
-    avgComplexity: z.number(),
-    complexFunctions: z.number(),
-    longFunctions: z.number(),
-    anyCount: z.number(),
-    consoleLogCount: z.number(),
-    unusedImportCount: z.number(),
     secretLeaksFound: z.number(),
-    functions: z.array(z.object({ name: z.string(), line: z.number(), lines: z.number(), complexity: z.number(), maxNesting: z.number() })),
   }),
-  deductions: z.array(z.object({ rule: z.string(), count: z.number(), points: z.number(), reason: z.string() })),
   summary: z.string(),
 });
 export type CodeReviewOutput = z.infer<typeof CodeReviewOutputSchema>;
@@ -203,108 +191,5 @@ export class CodeReviewTool implements ToolContract<CodeReviewInput, CodeReviewO
       status: 'CONFIRMED',
       evidence: `Code review completed: Score=${result.data.score}/100 Verdict=${result.data.verdict} Violations=${result.data.violationsCount}`,
     };
-  }
-}
-
-// ==========================================
-// 3. code.dead_code (measured deletable LOC + duplicate lines)
-// ==========================================
-export const DeadCodeInputSchema = z.object({
-  includeTests: z.boolean().optional(),
-  includeDuplicates: z.boolean().optional(),
-  maxFindings: z.number().int().positive().optional(),
-});
-export type DeadCodeInput = z.infer<typeof DeadCodeInputSchema>;
-
-const KindStats = z.object({ count: z.number(), loc: z.number() });
-export const DeadCodeOutputSchema = z.object({
-  deletableLoc: z.number(),
-  byKind: z.object({ import: KindStats, local: KindStats, parameter: KindStats, export: KindStats }),
-  findings: z.array(z.object({ file: z.string(), line: z.number(), endLine: z.number(), kind: z.string(), name: z.string(), loc: z.number() })),
-  totalFindings: z.number(),
-  duplicatedLoc: z.number().optional(),
-  duplicateBlocks: z.number().optional(),
-  ms: z.number(),
-});
-export type DeadCodeOutput = z.infer<typeof DeadCodeOutputSchema>;
-
-export class DeadCodeTool implements ToolContract<DeadCodeInput, DeadCodeOutput> {
-  public readonly name = 'code.dead_code';
-  public readonly version = '1.0.0';
-  public readonly description = 'Measures deletable lines of code (unused imports, locals, parameters, never-imported exports) and duplicated lines in the workspace';
-  public readonly riskLevel: RiskLevel = 'READ';
-  public readonly timeoutMs = 120000;
-  public readonly inputSchema = DeadCodeInputSchema;
-  public readonly outputSchema = DeadCodeOutputSchema;
-
-  public async execute(params: DeadCodeInput, ctx: ExecutionContext): Promise<ToolResult<DeadCodeOutput>> {
-    const startTime = Date.now();
-    try {
-      const r = findDeadCode(ctx.workspaceRoot, { includeTests: params.includeTests });
-      const dup = params.includeDuplicates ? findDuplicates(ctx.workspaceRoot, { includeTests: params.includeTests }) : undefined;
-      return {
-        success: true,
-        data: {
-          deletableLoc: r.deletableLoc,
-          byKind: r.byKind,
-          findings: r.findings.slice(0, params.maxFindings ?? 50),
-          totalFindings: r.findings.length,
-          duplicatedLoc: dup?.duplicatedLoc,
-          duplicateBlocks: dup?.blocks.length,
-          ms: r.ms,
-        },
-        metrics: { durationMs: Date.now() - startTime, timestamp: startTime },
-      };
-    } catch (err: unknown) {
-      return { success: false, error: { code: 'DEAD_CODE_ERROR', message: err instanceof Error ? err.message : String(err), category: 'recoverable' }, metrics: { durationMs: Date.now() - startTime, timestamp: startTime } };
-    }
-  }
-
-  public async verify(_params: DeadCodeInput, result: ToolResult<DeadCodeOutput>): Promise<VerificationResult> {
-    if (!result.success || !result.data) return { verified: false, status: 'FAILED', evidence: 'Dead-code analysis failed' };
-    return { verified: true, status: 'CONFIRMED', evidence: `Dead code: ${result.data.totalFindings} findings, ${result.data.deletableLoc} deletable LOC` };
-  }
-}
-
-// ==========================================
-// 4. quality.gate (typecheck, tests, review, secrets, dead code, duplicates)
-// ==========================================
-export const QualityGateInputSchema = z.object({
-  runTests: z.boolean().optional(),
-  files: z.array(z.string()).optional(),
-});
-export type QualityGateInput = z.infer<typeof QualityGateInputSchema>;
-
-export const QualityGateOutputSchema = z.object({
-  passed: z.boolean(),
-  checks: z.array(z.object({ name: z.string(), passed: z.boolean(), blocking: z.boolean(), skipped: z.boolean().optional(), details: z.string(), ms: z.number() })),
-  files: z.array(z.string()),
-  totalMs: z.number(),
-});
-export type QualityGateOutput = z.infer<typeof QualityGateOutputSchema>;
-
-export class QualityGateTool implements ToolContract<QualityGateInput, QualityGateOutput> {
-  public readonly name = 'quality.gate';
-  public readonly version = '1.0.0';
-  public readonly description = 'Runs the SDLC quality gate on the workspace: typecheck, optional tests, code review of changed files, secret scan, dead code and duplicate summaries';
-  public readonly riskLevel: RiskLevel = 'READ';
-  public readonly timeoutMs = 600000;
-  public readonly inputSchema = QualityGateInputSchema;
-  public readonly outputSchema = QualityGateOutputSchema;
-
-  public async execute(params: QualityGateInput, ctx: ExecutionContext): Promise<ToolResult<QualityGateOutput>> {
-    const startTime = Date.now();
-    try {
-      const data = await runQualityGate(ctx.workspaceRoot, { runTests: params.runTests, files: params.files });
-      return { success: true, data, metrics: { durationMs: Date.now() - startTime, timestamp: startTime } };
-    } catch (err: unknown) {
-      return { success: false, error: { code: 'QUALITY_GATE_ERROR', message: err instanceof Error ? err.message : String(err), category: 'recoverable' }, metrics: { durationMs: Date.now() - startTime, timestamp: startTime } };
-    }
-  }
-
-  public async verify(_params: QualityGateInput, result: ToolResult<QualityGateOutput>): Promise<VerificationResult> {
-    if (!result.success || !result.data) return { verified: false, status: 'FAILED', evidence: 'Quality gate failed to run' };
-    const failed = result.data.checks.filter((c) => !c.passed && c.blocking).map((c) => c.name);
-    return { verified: true, status: 'CONFIRMED', evidence: `Quality gate ${result.data.passed ? 'PASSED' : `FAILED (${failed.join(', ')})`} in ${result.data.totalMs}ms` };
   }
 }

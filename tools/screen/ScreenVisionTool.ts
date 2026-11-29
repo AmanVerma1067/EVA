@@ -5,38 +5,26 @@
  */
 
 import { z } from 'zod';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
-import { PACKAGE_ROOT } from '../../core/distribution/packageRoot.js';
+import { fileURLToPath } from 'node:url';
 import { ToolContract, RiskLevel, ToolResult, VerificationResult, ExecutionContext } from '../../core/tools/ToolContract.js';
 
 const execFileAsync = promisify(execFile);
 
 export function resolveDefaultVisionBinary(): string {
-  return path.join(PACKAGE_ROOT, 'bin', 'eva-vision');
-}
-
-/** Compiles bin/eva-vision from bin/eva-vision.m with clang if the binary is missing (like eva-voice-capture). */
-export function ensureVisionBinary(binaryPath: string): boolean {
-  if (fs.existsSync(binaryPath)) return true;
-  if (process.platform !== 'darwin') return false;
-  const src = path.join(PACKAGE_ROOT, 'bin', 'eva-vision.m');
-  if (!fs.existsSync(src)) return false;
   try {
-    fs.mkdirSync(path.dirname(binaryPath), { recursive: true });
-    execFileSync(
-      'clang',
-      ['-fobjc-arc', '-framework', 'Foundation', '-framework', 'Vision', '-framework', 'AppKit', src, '-o', binaryPath],
-      { stdio: 'pipe' }
-    );
-    fs.chmodSync(binaryPath, 0o755);
-    return true;
-  } catch {
-    return false;
-  }
+    const filename = fileURLToPath(import.meta.url);
+    const dirname = path.dirname(filename);
+    const pkgCandidate = path.resolve(dirname, '../../bin/eva-vision');
+    if (fs.existsSync(pkgCandidate)) {
+      return pkgCandidate;
+    }
+  } catch {}
+  return path.resolve(process.cwd(), 'bin/eva-vision');
 }
 
 export const ScreenInspectInputSchema = z.object({
@@ -110,10 +98,6 @@ export class ScreenVisionTool implements ToolContract<ScreenInspectInput, Screen
           },
           metrics: { durationMs: Date.now() - startTime, timestamp: startTime },
         };
-      }
-
-      if (!ensureVisionBinary(this.binaryPath)) {
-        throw new Error(`Vision binary not found and could not be compiled: ${this.binaryPath}`);
       }
 
       // If no image provided, capture live desktop screen to OS temporary directory

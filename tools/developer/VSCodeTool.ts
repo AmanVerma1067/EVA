@@ -12,28 +12,27 @@ import * as fs from 'node:fs';
 import { ToolContract, ToolResult, VerificationResult, ExecutionContext, RiskLevel } from '../../core/tools/ToolContract.js';
 import { findMacAppPids } from '../application/AppLaunchTool.js';
 
-import { escapeAppleScriptString } from '../macos/appleScript.js';
-
 const execFileAsync = promisify(execFile);
 
 /**
  * Dynamically resolves the VS Code CLI executable path
  */
-export async function findCodeCli(
-  run: (cmd: string, args: string[]) => Promise<string> = async (c, a) => (await execFileAsync(c, a)).stdout,
-  exists: (p: string) => boolean = fs.existsSync
-): Promise<string | null> {
-  try {
-    const found = (await run('which', ['code'])).trim();
-    if (found && exists(found)) return found;
-  } catch {}
+export async function findCodeCli(): Promise<string | null> {
   const candidates = [
     '/opt/homebrew/bin/code',
     '/usr/local/bin/code',
     '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code',
     path.join(os.homedir(), '.vscode/cli/code'),
   ];
-  return candidates.find((c) => exists(c)) ?? null; // null => caller falls back to `open -a`
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  try {
+    const { stdout } = await execFileAsync('which', ['code']);
+    const found = stdout.trim();
+    if (found && fs.existsSync(found)) return found;
+  } catch {}
+  return null;
 }
 
 /**
@@ -123,7 +122,7 @@ export async function launchInVSCodeTerminal(command: string, projectPath?: stri
   // Give VS Code a moment to focus the project window
   await new Promise((r) => setTimeout(r, 800));
 
-  const escapedCmd = escapeAppleScriptString(command);
+  const escapedCmd = command.replace(/"/g, '\\"');
   const script = `
     tell application "Visual Studio Code"
       activate

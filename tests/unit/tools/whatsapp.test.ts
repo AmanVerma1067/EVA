@@ -25,9 +25,11 @@ describe('WhatsAppTool and Intent Parsing', () => {
     expect(p2[0].parameters.recipient).toBe('Alice');
     expect(p2[0].parameters.message).toBe('meeting at 4pm');
 
-    // Without the word WhatsApp, EVA must not open or message through WhatsApp.
     const p3 = brain.parseGoalToPlan('send hello to shivam');
-    expect(p3.some((s) => s.toolName.startsWith('whatsapp.'))).toBe(false);
+    expect(p3.length).toBe(1);
+    expect(p3[0].toolName).toBe('whatsapp.send_message');
+    expect(p3[0].parameters.recipient).toBe('Shivam');
+    expect(p3[0].parameters.message).toBe('hello');
   });
 
   it('should execute WhatsAppTool with runner', async () => {

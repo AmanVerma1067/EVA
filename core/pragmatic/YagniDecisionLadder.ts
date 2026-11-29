@@ -2,8 +2,6 @@
  * EVA "Ponytail" Pragmatic AI Coding Framework (Phase 19)
  * 7-Step YAGNI Decision Ladder & Anti-Over-Engineering Engine
  * 
- * Each rung is a real check: repo symbol search (2), stdlib table (3), native platform table (4),
- * target package.json (5), inline-helper table (6). locBudget is a guideline cap (a rule), not a measurement.
  * Enforces senior engineering pragmatism and prevents AI over-engineering:
  * 1. Necessity -> 2. Codebase Reuse -> 3. Standard Library -> 
  * 4. Native Platform -> 5. Installed Dependencies -> 6. Minimal Complexity -> 
@@ -13,8 +11,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { EvaHomeManager } from '../distribution/EvaHomeManager.js';
-import { DEP_ALTERNATIVES, DEP_CAPABILITIES, INLINE_RUNGS, NATIVE_RUNGS, SPECULATIVE_PATTERNS, STDLIB_RUNGS, type Rung } from './YagniTables.js';
-import { isTestPath, listSourceFiles } from './RepoFiles.js';
 
 export type PragmaticMode = 'lite' | 'full' | 'ultra' | 'off';
 
@@ -45,14 +41,6 @@ export interface YagniEvaluationInput {
   estimatedLinesOfCode?: number;
 }
 
-export interface ReuseMatch {
-  name: string;
-  file: string;
-  line: number;
-  /** How many task terms the symbol name shares. */
-  sharedTerms: number;
-}
-
 export interface YagniEvaluationResult {
   decision: YagniDecision;
   step: number;
@@ -61,10 +49,7 @@ export interface YagniEvaluationResult {
   approved: boolean;
   rationale: string;
   suggestedApproach: string;
-  /** Guideline cap on lines of new code (a rule, not a measurement or a prediction). */
   locBudget: number;
-  /** Existing repo symbols whose names share terms with the task (step 2 evidence). */
-  matches?: ReuseMatch[];
   warnings: string[];
   remediation?: string;
 }
@@ -74,102 +59,101 @@ export interface PragmaticConfig {
   lastUpdated: string;
 }
 
-// ---- step 2 helpers: symbol search ----
-
-const STOP = new Set(['add', 'new', 'custom', 'create', 'implement', 'build', 'make', 'write', 'writing', 'using', 'use', 'utility', 'utilities', 'util', 'utils', 'helper', 'helpers', 'function', 'method', 'class', 'module', 'code', 'support', 'feature', 'the', 'for', 'and', 'that', 'our', 'need', 'want', 'should', 'please', 'from', 'into', 'with', 'existing', 'simple', 'basic', 'get', 'set', 'run', 'handle', 'init', 'generate', 'default', 'main', 'index', 'options', 'data', 'value', 'item', 'items']);
-
-const stem = (w: string): string => (w.length > 5 ? w.replace(/(?:ing|ers|er|ed|es|ion|ions|s)$/, '') : w.replace(/s$/, ''));
-
-function termsOf(text: string): Set<string> {
-  const words = text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().match(/[a-z][a-z0-9]{2,}/g) ?? [];
-  return new Set(words.filter((w) => !STOP.has(w)).map(stem));
-}
-
-/** Words too common in code names to justify a reuse match on their own (e.g. "task" must not match `taskMd`). */
-const GENERIC_TERMS = new Set(
-  ['task', 'data', 'item', 'list', 'run', 'get', 'set', 'file', 'util', 'helper', 'manager', 'handler', 'process', 'value',
-    'result', 'info', 'main', 'init', 'make', 'build', 'create', 'render', 'text', 'name', 'type', 'option', 'update', 'execute', 'execution'].map(stem),
-);
-
-const DECL_RES = [
-  /^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class)\s+([A-Za-z_$][\w$]*)/,
-  /^\s*(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:<[^>]*>)?\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=>/,
+/**
+ * Standard Library capability patterns in Node.js / JavaScript
+ */
+const NODE_STDLIB_MAP: Array<{ pattern: RegExp; module: string; api: string; rationale: string }> = [
+  {
+    pattern: /\b(?:sha256|sha512|md5|hmac|hash|crypto|random\s*bytes|uuid|guid)\b/i,
+    module: 'node:crypto',
+    api: 'crypto.createHash() / crypto.randomUUID()',
+    rationale: 'Node.js built-in crypto module handles cryptographic operations and UUIDs natively without uuid or crypto-js packages.',
+  },
+  {
+    pattern: /\b(?:read\s*file|write\s*file|mkdir|file\s*exists|fs|read\s*dir|stream|file\s*system)\b/i,
+    module: 'node:fs',
+    api: 'node:fs / node:fs/promises',
+    rationale: 'Node.js built-in fs handles all directory, streaming, and file manipulation without external fs-extra or rimraf.',
+  },
+  {
+    pattern: /\b(?:join\s*path|resolve\s*path|basename|dirname|extension|filepath)\b/i,
+    module: 'node:path',
+    api: 'node:path',
+    rationale: 'Node.js built-in path provides native cross-platform path manipulation without custom string splicing.',
+  },
+  {
+    pattern: /\b(?:hostname|platform|cpu|memory|homedir|tmpdir|uptime|arch)\b/i,
+    module: 'node:os',
+    api: 'node:os',
+    rationale: 'Node.js built-in os provides native operating system metrics without external system information modules.',
+  },
+  {
+    pattern: /\b(?:spawn|exec|child\s*process|fork|run\s*command)\b/i,
+    module: 'node:child_process',
+    api: 'node:child_process',
+    rationale: 'Node.js built-in child_process handles process management without execa.',
+  },
+  {
+    pattern: /\b(?:parse\s*url|format\s*url|query\s*string|search\s*params)\b/i,
+    module: 'node:url',
+    api: 'new URL() / URLSearchParams',
+    rationale: 'Native global URL and URLSearchParams APIs handle parsing without query-string or qs packages.',
+  },
+  {
+    pattern: /\b(?:http\s*request|fetch|rest\s*api|get\s*request|post\s*request|api\s*call)\b/i,
+    module: 'global fetch',
+    api: 'fetch()',
+    rationale: 'Modern Node.js (>=18) features native global fetch without axios, node-fetch, or request.',
+  },
 ];
 
-/** Finds repo functions/classes whose names share terms with the task. Strong = 2+ shared terms or a fully covered name. */
-export function findReuseCandidates(task: string, root: string, limit = 5): ReuseMatch[] {
-  const taskTerms = termsOf(task);
-  if (taskTerms.size === 0) return [];
-  const out: ReuseMatch[] = [];
-  let files: string[] = [];
-  try {
-    files = listSourceFiles(root).filter((f) => !isTestPath(f)).slice(0, 4000);
-  } catch {
-    return [];
-  }
-  for (const rel of files) {
-    let text: string;
-    try {
-      const abs = path.join(root, rel);
-      if (fs.statSync(abs).size > 500_000) continue;
-      text = fs.readFileSync(abs, 'utf-8');
-    } catch {
-      continue;
-    }
-    text.split('\n').forEach((line, i) => {
-      for (const re of DECL_RES) {
-        const m = re.exec(line);
-        if (!m) continue;
-        const name = m[1]!;
-        const sym = termsOf(name);
-        if (sym.size === 0) break;
-        const shared = [...sym].filter((t) => taskTerms.has(t));
-        const distinctive = shared.filter((t) => !GENERIC_TERMS.has(t));
-        if (distinctive.length === 0) break;
-        const covered = shared.length === sym.size;
-        if (shared.length >= 2 || (covered && distinctive[0]!.length >= 4)) out.push({ name, file: rel, line: i + 1, sharedTerms: shared.length + (covered ? 0.5 : 0) });
-        break;
-      }
-    });
-  }
-  return out.sort((a, b) => b.sharedTerms - a.sharedTerms || a.name.length - b.name.length || a.file.localeCompare(b.file)).slice(0, limit);
-}
+/**
+ * Native Platform CLI tools on macOS and Linux
+ */
+const NATIVE_PLATFORM_MAP: Array<{ pattern: RegExp; platform: 'darwin' | 'linux' | 'all'; command: string; rationale: string }> = [
+  {
+    pattern: /\b(?:screen\s*capture|take\s*screenshot|grab\s*screen)\b/i,
+    platform: 'darwin',
+    command: 'screencapture -x <file>',
+    rationale: 'macOS provides native screencapture CLI with zero dependencies.',
+  },
+  {
+    pattern: /\b(?:battery|power|thermals|pmset)\b/i,
+    platform: 'darwin',
+    command: 'pmset -g batt / pmset -g therm',
+    rationale: 'macOS provides pmset CLI for real-time hardware diagnostics.',
+  },
+  {
+    pattern: /\b(?:open\s*url|open\s*browser|open\s*file)\b/i,
+    platform: 'all',
+    command: process.platform === 'darwin' ? 'open <url>' : 'xdg-open <url>',
+    rationale: 'Operating systems provide open / xdg-open for launching native viewer applications.',
+  },
+  {
+    pattern: /\b(?:git\s*status|git\s*diff|git\s*commit|git\s*log)\b/i,
+    platform: 'all',
+    command: 'git',
+    rationale: 'Native git CLI handles repository operations reliably without heavy third-party git bindings.',
+  },
+];
 
-type RungResultSpec = { step: number; stepName: YagniStepName; decision: YagniDecision; budget: number; what: string };
-
-/** The stdlib/native rung that covers the task's capability, with how to report it. */
-interface Capability extends RungResultSpec {
-  rung: Rung;
-}
-
-const BROWSER_MODULES = new Set(['HTML', 'CSS', 'DOM']);
-
-function findCapability(probe: string): Capability | undefined {
-  const std = STDLIB_RUNGS.find((r) => r.pattern.test(probe));
-  if (std) return { rung: std, step: 3, stepName: 'STANDARD_LIBRARY', decision: 'STDLIB', budget: 30, what: 'Use the standard library' };
-  const nat = NATIVE_RUNGS.find((r) => r.pattern.test(probe));
-  if (!nat) return undefined;
-  const what = BROWSER_MODULES.has(nat.module) ? 'Use the native browser feature' : 'Use the native platform tool';
-  return { rung: nat, step: 4, stepName: 'NATIVE_PLATFORM', decision: 'PLATFORM', budget: 20, what };
-}
-
-/** A reuse match only preempts a capability rung when the symbol shares one of the capability's key terms (id words, e.g. date-picker -> date, picker). */
-function coversCapability(m: ReuseMatch, cap: Capability | undefined): boolean {
-  if (!cap) return true;
-  const key = termsOf(cap.rung.id.replace(/-/g, ' '));
-  return [...termsOf(m.name)].some((t) => key.has(t));
-}
-
-/** Per-evaluation state shared by the ladder steps. `warnings` is shared by reference with every result. */
-interface EvalContext {
-  task: string;
-  root: string;
-  probe: string;
-  est: number | undefined;
-  mode: PragmaticMode;
-  warnings: string[];
-  proposedDependency?: string;
-}
+/**
+ * Unnecessary / speculative patterns indicating violation of Step 1 (Necessity / YAGNI)
+ */
+const SPECULATIVE_PATTERNS = [
+  {
+    pattern: /\b(?:just\s*in\s*case|in\s*case\s*(?:we\s*)?need|for\s*future\s*use|future-proof(?:ing)?|might\s*need\s*later|premature\s*abstraction|speculative)\b/i,
+    rationale: 'YAGNI Violation: Speculative feature rejected. Code should only satisfy current explicit requirements.',
+  },
+  {
+    pattern: /\b(?:generic\s*(?:plugin\s*system|database\s*driver|abstraction|framework)|abstract\s*factory\s*pattern|complex\s*dependency\s*injection)\b/i,
+    rationale: 'YAGNI Violation: Over-architected pattern for a single direct consumer. Prefer direct, typed composition.',
+  },
+  {
+    pattern: /\b(?:wrapper\s*around\s*wrapper|pass-through\s*proxy|redundant\s*facade)\b/i,
+    rationale: 'YAGNI Violation: Redundant abstraction layer adding friction without functional value.',
+  },
+];
 
 export class YagniDecisionLadder {
   private mode: PragmaticMode = 'full';
@@ -233,192 +217,173 @@ export class YagniDecisionLadder {
    */
   public evaluate(input: YagniEvaluationInput): YagniEvaluationResult {
     const task = input.taskDescription.trim();
-    const ctx: EvalContext = {
-      task,
-      root: input.workspaceRoot || process.cwd(),
-      probe: [task, input.proposedDependency ?? '', input.codeSnippet ?? ''].join(' '),
-      est: input.estimatedLinesOfCode,
-      mode: this.mode,
-      warnings: [],
-      proposedDependency: input.proposedDependency,
-    };
-    if (this.mode === 'off') return this.offResult(ctx);
-    const speculative = this.speculativeResult(ctx);
-    if (speculative) return speculative;
+    const warnings: string[] = [];
 
-    // Step 2: search the repo for existing symbols that share terms with the task, but let a recognised
-    // stdlib/native capability win unless the symbol covers it (a reminder helper does not cover a date picker).
-    const matches = findReuseCandidates(task, ctx.root);
-    const cap = findCapability(ctx.probe);
-    const strong = matches.find((m) => m.sharedTerms >= 2 && coversCapability(m, cap));
-    if (strong) return this.reuseResult(ctx, strong, matches);
-    if (cap) return this.capabilityResult(ctx, cap, matches);
-
-    return this.dependencyOrFallback(ctx, matches);
-  }
-
-  /** Step 5 (dependencies), then a weak reuse match, then steps 6-7. */
-  private dependencyOrFallback(ctx: EvalContext, matches: ReuseMatch[]): YagniEvaluationResult {
-    const deps = this.readDeps(ctx.root);
-    const dependency = this.proposedDependencyResult(ctx, deps) ?? this.installedResult(ctx, deps);
-    if (dependency) return dependency;
-    // Weak name match (a single fully covered term, e.g. 'logging' -> Logger) once tables and installed packages found nothing better
-    if (matches.length) return this.reuseResult(ctx, matches[0]!, matches);
-    return this.minimalResult(ctx);
-  }
-
-  private base(ctx: EvalContext): { mode: PragmaticMode; warnings: string[] } {
-    return { mode: ctx.mode, warnings: ctx.warnings };
-  }
-
-  /** Mode OFF: no guardrails, permissive pass-through. */
-  private offResult(ctx: EvalContext): YagniEvaluationResult {
-    return {
-      ...this.base(ctx),
-      decision: 'MINIMAL_CODE',
-      step: 7,
-      stepName: 'MINIMAL_IMPLEMENTATION',
-      approved: true,
-      rationale: 'Anti-over-engineering guardrails are disabled (mode: off).',
-      suggestedApproach: 'Direct implementation without YAGNI constraints.',
-      locBudget: 500,
-      warnings: ['Mode is OFF: Over-engineering checks are inactive.'],
-    };
-  }
-
-  /** Step 1: Necessity (YAGNI). */
-  private speculativeResult(ctx: EvalContext): YagniEvaluationResult | undefined {
-    const spec = SPECULATIVE_PATTERNS.find((s) => s.pattern.test(ctx.task));
-    if (!spec) return undefined;
-    const est = ctx.est;
-    return {
-      ...this.base(ctx),
-      decision: 'REJECT',
-      step: 1,
-      stepName: 'NECESSITY',
-      approved: false,
-      rationale: spec.rationale,
-      suggestedApproach: 'Omit speculative implementation. Build only when concretely needed.',
-      locBudget: 0,
-      warnings: ['Task flagged as premature optimization or speculative architecture.'],
-      remediation: 'Remove speculative abstraction and focus exclusively on the core requirement.',
-    };
-  }
-
-  private reuseResult(ctx: EvalContext, m: ReuseMatch, matches: ReuseMatch[]): YagniEvaluationResult {
-    const est = ctx.est;
-    return {
-      ...this.base(ctx),
-      matches,
-      decision: 'REUSE',
-      step: 2,
-      stepName: 'CODEBASE_REUSE',
-      approved: true,
-      rationale: `Existing code already looks relevant: ${matches.slice(0, 3).map((x) => `${x.name} (${x.file}:${x.line})`).join(', ')}.`,
-      suggestedApproach: `Import and reuse '${m.name}' from ${m.file}:${m.line} instead of writing a new helper.`,
-      locBudget: this.getLocBudget(15),
-    };
-  }
-
-  private rungResult(ctx: EvalContext, r: Rung, spec: RungResultSpec): YagniEvaluationResult {
-    return {
-      ...this.base(ctx),
-      decision: spec.decision,
-      step: spec.step,
-      stepName: spec.stepName,
-      approved: true,
-      rationale: r.rationale,
-      suggestedApproach: `${spec.what} ${r.module === 'inline' ? r.api : `'${r.module}': ${r.api}`}.`,
-      locBudget: this.getLocBudget(spec.budget),
-    };
-  }
-
-  /** Steps 3 and 4: standard library, then native platform (browser HTML/CSS/DOM, OS CLIs, OS scheduler). */
-  private capabilityResult(ctx: EvalContext, cap: Capability, matches: ReuseMatch[]): YagniEvaluationResult {
-    const r = this.rungResult(ctx, cap.rung, cap);
-    if (matches.length) r.matches = matches;
-    return r;
-  }
-
-  private dependencyResult(ctx: EvalContext, rationale: string, approach: string): YagniEvaluationResult {
-    return {
-      ...this.base(ctx),
-      decision: 'DEPENDENCY',
-      step: 5,
-      stepName: 'INSTALLED_DEPENDENCIES',
-      approved: true,
-      rationale,
-      suggestedApproach: approach,
-      locBudget: this.getLocBudget(40),
-    };
-  }
-
-  /** Step 5a: a dependency the caller proposes. Installed -> approve; missing -> reject under full/ultra, warn under lite. */
-  private proposedDependencyResult(ctx: EvalContext, deps: Record<string, string>): YagniEvaluationResult | undefined {
-    const name = ctx.proposedDependency;
-    if (!name) return undefined;
-    if (name in deps) {
-      return this.dependencyResult(ctx, `Package '${name}' is already installed in project dependencies.`, `Import from installed package '${name}'.`);
-    }
-    if (ctx.mode === 'full' || ctx.mode === 'ultra') {
+    // Mode OFF: No guardrails, permissive pass-through
+    if (this.mode === 'off') {
       return {
-        ...this.base(ctx),
-        decision: 'REJECT',
-        step: 5,
-        stepName: 'INSTALLED_DEPENDENCIES',
-        approved: false,
-        rationale: `Installing new npm package '${name}' is blocked under ${ctx.mode.toUpperCase()} mode without explicit authorization.`,
-        suggestedApproach: DEP_ALTERNATIVES[name.toLowerCase()] || 'Implement using Node.js standard library or existing workspace dependencies.',
-        locBudget: 0,
-        warnings: [`Unauthorized dependency introduction: '${name}'`],
-        remediation: 'Replace with native Node.js standard library or existing package.',
+        decision: 'MINIMAL_CODE',
+        step: 7,
+        stepName: 'MINIMAL_IMPLEMENTATION',
+        mode: this.mode,
+        approved: true,
+        rationale: 'Anti-over-engineering guardrails are disabled (mode: off).',
+        suggestedApproach: 'Direct implementation without YAGNI constraints.',
+        locBudget: 500,
+        warnings: ['Mode is OFF: Over-engineering checks are inactive.'],
       };
     }
-    ctx.warnings.push(`Warning: Proposed dependency '${name}' is not currently in package.json.`);
-    return undefined;
-  }
 
-  /** Step 5b: an installed package the task names or that covers a recognised capability. */
-  private installedResult(ctx: EvalContext, deps: Record<string, string>): YagniEvaluationResult | undefined {
-    const installed = this.matchInstalled(ctx.task, deps);
-    if (!installed) return undefined;
-    return this.dependencyResult(
-      ctx,
-      `package.json already has '${installed.pkg}' for ${installed.capability}.`,
-      `Import from installed package '${installed.pkg}' instead of writing it yourself.`,
-    );
-  }
+    // ========================================================
+    // Step 1: Necessity (YAGNI Check)
+    // ========================================================
+    for (const spec of SPECULATIVE_PATTERNS) {
+      if (spec.pattern.test(task)) {
+        return {
+          decision: 'REJECT',
+          step: 1,
+          stepName: 'NECESSITY',
+          mode: this.mode,
+          approved: false,
+          rationale: spec.rationale,
+          suggestedApproach: 'Omit speculative implementation. Build only when concretely needed.',
+          locBudget: 0,
+          warnings: ['Task flagged as premature optimization or speculative architecture.'],
+          remediation: 'Remove speculative abstraction and focus exclusively on the core requirement.',
+        };
+      }
+    }
 
-  /** Steps 6 and 7: inline helper / one-liner, else minimal code. */
-  private minimalResult(ctx: EvalContext): YagniEvaluationResult {
-    const { est } = ctx;
-    const inline = INLINE_RUNGS.find((r) => r.pattern.test(ctx.probe));
-    if (inline) return this.rungResult(ctx, inline, { step: 6, stepName: 'MINIMAL_COMPLEXITY', decision: 'ONE_LINER', budget: 10, what: 'Write it inline:' });
-    if (this.isSimpleTransformation(ctx.task, est)) {
+    // ========================================================
+    // Step 2: Codebase Reuse
+    // ========================================================
+    const reuseCheck = this.checkCodebaseReuse(task, input.workspaceRoot);
+    if (reuseCheck) {
       return {
-        ...this.base(ctx),
+        decision: 'REUSE',
+        step: 2,
+        stepName: 'CODEBASE_REUSE',
+        mode: this.mode,
+        approved: true,
+        rationale: `Existing functionality discovered in codebase: ${reuseCheck.description}`,
+        suggestedApproach: `Import and reuse '${reuseCheck.existingModule}' instead of creating a new helper.`,
+        locBudget: this.getLocBudget(15),
+        warnings,
+      };
+    }
+
+    // ========================================================
+    // Step 3: Standard Library
+    // ========================================================
+    for (const std of NODE_STDLIB_MAP) {
+      if (std.pattern.test(task) || (input.codeSnippet && std.pattern.test(input.codeSnippet))) {
+        return {
+          decision: 'STDLIB',
+          step: 3,
+          stepName: 'STANDARD_LIBRARY',
+          mode: this.mode,
+          approved: true,
+          rationale: std.rationale,
+          suggestedApproach: `Use Node.js standard library '${std.module}' (${std.api}) natively.`,
+          locBudget: this.getLocBudget(30),
+          warnings,
+        };
+      }
+    }
+
+    // ========================================================
+    // Step 4: Native Platform Utility
+    // ========================================================
+    for (const plat of NATIVE_PLATFORM_MAP) {
+      if (plat.pattern.test(task)) {
+        return {
+          decision: 'PLATFORM',
+          step: 4,
+          stepName: 'NATIVE_PLATFORM',
+          mode: this.mode,
+          approved: true,
+          rationale: plat.rationale,
+          suggestedApproach: `Execute platform utility '${plat.command}' via child process or terminal tool.`,
+          locBudget: this.getLocBudget(20),
+          warnings,
+        };
+      }
+    }
+
+    // ========================================================
+    // Step 5: Installed Dependencies
+    // ========================================================
+    if (input.proposedDependency) {
+      const depCheck = this.checkDependency(input.proposedDependency, input.workspaceRoot);
+      if (!depCheck.alreadyInstalled) {
+        if (this.mode === 'full' || this.mode === 'ultra') {
+          return {
+            decision: 'REJECT',
+            step: 5,
+            stepName: 'INSTALLED_DEPENDENCIES',
+            mode: this.mode,
+            approved: false,
+            rationale: `Installing new npm package '${input.proposedDependency}' is blocked under ${this.mode.toUpperCase()} mode without explicit authorization.`,
+            suggestedApproach: depCheck.alternative || 'Implement using Node.js standard library or existing workspace dependencies.',
+            locBudget: 0,
+            warnings: [`Unauthorized dependency introduction: '${input.proposedDependency}'`],
+            remediation: 'Replace with native Node.js standard library or existing package.',
+          };
+        } else {
+          warnings.push(`Warning: Proposed dependency '${input.proposedDependency}' is not currently in package.json.`);
+        }
+      } else {
+        return {
+          decision: 'DEPENDENCY',
+          step: 5,
+          stepName: 'INSTALLED_DEPENDENCIES',
+          mode: this.mode,
+          approved: true,
+          rationale: `Package '${input.proposedDependency}' is already installed in project dependencies.`,
+          suggestedApproach: `Import from installed package '${input.proposedDependency}'.`,
+          locBudget: this.getLocBudget(40),
+          warnings,
+        };
+      }
+    }
+
+    // ========================================================
+    // Step 6: Minimal Complexity (One-Liner / Pure Function)
+    // ========================================================
+    if (this.isSimpleTransformation(task, input.estimatedLinesOfCode)) {
+      return {
         decision: 'ONE_LINER',
         step: 6,
         stepName: 'MINIMAL_COMPLEXITY',
+        mode: this.mode,
         approved: true,
         rationale: 'Task can be satisfied with a clean one-liner, regex, or concise pure function without classes.',
         suggestedApproach: 'Implement as an exported pure helper function (< 10 lines of code).',
         locBudget: this.getLocBudget(10),
+        warnings,
       };
     }
-    const budget = this.getLocBudget(est || 50);
+
+    // ========================================================
+    // Step 7: Minimal Code Implementation
+    // ========================================================
+    const budget = this.getLocBudget(input.estimatedLinesOfCode || 50);
     return {
-      ...this.base(ctx),
       decision: 'MINIMAL_CODE',
       step: 7,
       stepName: 'MINIMAL_IMPLEMENTATION',
+      mode: this.mode,
       approved: true,
-      rationale: 'Steps 1-6 found nothing to reuse, no built-in, no native feature and no installed package. Implement minimal, strongly-typed code.',
+      rationale: 'Steps 1–6 verified. Implement minimal, strongly-typed code satisfying requirements.',
       suggestedApproach: `Write focused TypeScript implementation adhering to max ${budget} LOC budget.`,
       locBudget: budget,
+      warnings,
     };
   }
 
+  /**
+   * Helper to scale line of code budget based on operational mode
+   */
   private getLocBudget(baseBudget: number): number {
     switch (this.mode) {
       case 'ultra':
@@ -432,31 +397,78 @@ export class YagniDecisionLadder {
     }
   }
 
-  private readDeps(root: string): Record<string, string> {
-    try {
-      const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8')) as Record<string, Record<string, string> | undefined>;
-      return { ...pkg.dependencies, ...pkg.devDependencies };
-    } catch {
-      return {};
-    }
-  }
+  /**
+   * Checks if an existing workspace module already implements the requested capability
+   */
+  private checkCodebaseReuse(task: string, workspaceRoot?: string): { existingModule: string; description: string } | null {
+    const lower = task.toLowerCase();
 
-  /** An installed package the task names, or one that covers a recognised capability. */
-  private matchInstalled(task: string, deps: Record<string, string>): { pkg: string; capability: string } | null {
-    for (const name of Object.keys(deps)) {
-      if (name.startsWith('@types/')) continue;
-      const bare = name.replace(/^@[^/]+\//, '');
-      if (new RegExp(`(?<![\\w-])${bare.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(task)) return { pkg: name, capability: 'the package named in the task' };
+    if (/\b(?:log(?:ger|ging)?|audit\s*log)\b/.test(lower)) {
+      return { existingModule: 'core/logger/Logger.ts', description: 'Centralized redact-safe Logger' };
     }
-    for (const cap of DEP_CAPABILITIES) {
-      const pkg = cap.packages.find((p) => p in deps);
-      if (pkg && cap.pattern.test(task)) return { pkg, capability: cap.id };
+    if (/\b(?:ast|parse\s*typescript|symbol\s*extract|outline)\b/.test(lower)) {
+      return { existingModule: 'core/context/ASTSymbolParser.ts', description: 'AST Symbol Parser' };
     }
+    if (/\b(?:token\s*budget|token\s*count|rate\s*limit)\b/.test(lower)) {
+      return { existingModule: 'core/context/TokenBudgetRadar.ts', description: 'Token Budget Radar' };
+    }
+    if (/\b(?:context\s*prun|compact\s*code|slice\s*diff)\b/.test(lower)) {
+      return { existingModule: 'core/context/ContextPruner.ts', description: 'Context Pruner' };
+    }
+    if (/\b(?:diagnostics?|health\s*check|system\s*check)\b/.test(lower)) {
+      return { existingModule: 'core/health/EvaDoctor.ts', description: 'EvaDoctor diagnostics engine' };
+    }
+
     return null;
   }
 
+  /**
+   * Verifies if a proposed dependency is present in package.json
+   */
+  private checkDependency(depName: string, workspaceRoot?: string): { alreadyInstalled: boolean; alternative?: string } {
+    const root = workspaceRoot || process.cwd();
+    const pkgPath = path.join(root, 'package.json');
+
+    if (fs.existsSync(pkgPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+        if (depName in deps) {
+          return { alreadyInstalled: true };
+        }
+      } catch {
+        // Continue to alternatives
+      }
+    }
+
+    // Check common unnecessary packages and their native alternatives
+    const altMap: Record<string, string> = {
+      'uuid': 'Use native crypto.randomUUID() from node:crypto',
+      'axios': 'Use native global fetch()',
+      'node-fetch': 'Use native global fetch()',
+      'chalk': 'Use standard ANSI escape codes or simple color formatter',
+      'lodash': 'Use ES2024 Array and Object methods natively (map, filter, reduce, find, Object.entries)',
+      'moment': 'Use native Date / Intl.DateTimeFormat APIs',
+      'dayjs': 'Use native Date / Intl.DateTimeFormat APIs',
+      'rimraf': 'Use fs.rmSync(path, { recursive: true, force: true }) from node:fs',
+      'mkdirp': 'Use fs.mkdirSync(path, { recursive: true }) from node:fs',
+      'fs-extra': 'Use native node:fs and node:fs/promises',
+    };
+
+    return {
+      alreadyInstalled: false,
+      alternative: altMap[depName.toLowerCase()],
+    };
+  }
+
+  /**
+   * Determines if a task describes a trivial transformation suitable for Step 6
+   */
   private isSimpleTransformation(task: string, estimatedLoc?: number): boolean {
-    if (estimatedLoc !== undefined && estimatedLoc <= 15) return true;
-    return /\b(?:format\s*string|slugify|capitalize|trim|parse\s*number|filter\s*list|sort\s*by|is\s*empty|clamp)\b/i.test(task);
+    if (estimatedLoc !== undefined && estimatedLoc <= 15) {
+      return true;
+    }
+    const lower = task.toLowerCase();
+    return /\b(?:format\s*string|slugify|capitalize|trim|parse\s*number|filter\s*list|sort\s*by|is\s*empty|clamp)\b/.test(lower);
   }
 }

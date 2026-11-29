@@ -98,8 +98,12 @@ export class Logger {
     this.component = options.component;
     this.minLevel = options.minLevel;
     this.sink = options.sink ?? ((entry) => {
-      // Logs always go to stderr so command output on stdout stays pipeable (e.g. `eva context ... | claude -p`).
-      process.stderr.write(JSON.stringify(entry) + '\n');
+      const formatted = JSON.stringify(entry);
+      if (entry.level === 'error' || entry.level === 'security') {
+        process.stderr.write(formatted + '\n');
+      } else {
+        process.stdout.write(formatted + '\n');
+      }
     });
   }
 

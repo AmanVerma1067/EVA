@@ -39,20 +39,20 @@ export class ModelRegistry {
       id: 'claude-code-cli',
       name: 'Claude Code Agent',
       provider: 'anthropic',
-      category: 'agent', // harness entry (availability probe); the models it runs are routed by ModelRouting
+      category: 'coding',
       contextWindowTokens: 200000,
       capabilities: ['chat', 'streaming', 'tool_calling'],
       costClass: 'medium',
       latencyClass: 'medium',
       privacyClass: 'cloud',
-      availability: 'UNKNOWN',
-      notes: 'Local Claude Code CLI (`claude -p`); integrated development agent for codebase reviews and task implementation',
+      availability: 'AVAILABLE',
+      notes: 'Integrated local development agent for codebase reviews and task implementation',
     });
 
-    // 2. Fast Model (Claude Haiku 5.5)
+    // 2. Fast Model (Claude 3.5 Haiku)
     this.register({
-      id: 'claude-haiku-5-5',
-      name: 'Claude Haiku 5.5',
+      id: 'claude-3-5-haiku',
+      name: 'Claude 3.5 Haiku',
       provider: 'anthropic',
       category: 'fast',
       contextWindowTokens: 200000,
@@ -60,37 +60,23 @@ export class ModelRegistry {
       costClass: 'low',
       latencyClass: 'low',
       privacyClass: 'cloud',
-      availability: 'UNKNOWN',
+      availability: 'AVAILABLE',
       notes: 'Low-latency dialogue and rapid intent parsing',
     });
 
-    // 3. Coding (Sonnet 5.5) and reasoning/agent (Opus 5.5) models, matching core/providers/ModelRouting.ts tiers, reached through the Claude Code CLI (--model)
+    // 3. Reasoning Model (Claude 3.5 Sonnet / Opus)
     this.register({
-      id: 'claude-sonnet-5-5',
-      name: 'Claude Sonnet 5.5',
+      id: 'claude-3-5-sonnet',
+      name: 'Claude 3.5 Sonnet',
       provider: 'anthropic',
-      category: 'coding',
+      category: 'reasoning',
       contextWindowTokens: 200000,
       capabilities: ['chat', 'streaming', 'tool_calling', 'vision'],
       costClass: 'medium',
       latencyClass: 'medium',
       privacyClass: 'cloud',
-      availability: 'UNKNOWN',
-      notes: 'Everyday coding and medium tasks (EVA medium tier)',
-    });
-
-    this.register({
-      id: 'claude-opus-5-5',
-      name: 'Claude Opus 5.5',
-      provider: 'anthropic',
-      category: 'reasoning',
-      contextWindowTokens: 200000,
-      capabilities: ['chat', 'streaming', 'tool_calling', 'vision'],
-      costClass: 'high',
-      latencyClass: 'high',
-      privacyClass: 'cloud',
-      availability: 'UNKNOWN',
-      notes: 'Deepest reasoning; used only via the Claude Code CLI',
+      availability: 'AVAILABLE',
+      notes: 'Complex multi-step strategic planning and architecture evaluation',
     });
 
     // 4. Local Model (Ollama / Llama 3)
@@ -104,7 +90,7 @@ export class ModelRegistry {
       costClass: 'free',
       latencyClass: 'low',
       privacyClass: 'local',
-      availability: 'UNKNOWN',
+      availability: 'AVAILABLE',
       notes: 'Offline-capable private local inference running entirely on host Mac',
     });
 
@@ -119,7 +105,7 @@ export class ModelRegistry {
       costClass: 'free',
       latencyClass: 'low',
       privacyClass: 'local',
-      availability: 'UNKNOWN',
+      availability: 'AVAILABLE',
       notes: 'On-device Apple Vision Framework OCR and window screen inspection',
     });
   }

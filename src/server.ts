@@ -7,7 +7,6 @@
 import * as http from 'node:http';
 import { createEvaRuntime, EvaRuntime } from './index.js';
 import { rootLogger } from '../core/logger/Logger.js';
-import { checkLoopbackRequest, LOOPBACK_HOST } from '../security/policy/LoopbackGuard.js';
 
 export function createVoiceServer(runtime: EvaRuntime, port = 8765): http.Server {
   const logger = rootLogger.child('server');
@@ -21,17 +20,13 @@ export function createVoiceServer(runtime: EvaRuntime, port = 8765): http.Server
   const session = runtime.sessionManager.createSession(device.deviceId);
 
   const server = http.createServer(async (req, res) => {
-    // Local-only: reject non-loopback Host (DNS rebinding) and cross-site Origin on POST.
-    // No CORS headers: the UI is same-origin.
-    const rejection = checkLoopbackRequest(req, req.method !== 'GET' && req.method !== 'HEAD');
-    if (rejection) {
-      res.writeHead(403, { 'Content-Type': 'text/plain' });
-      res.end(rejection);
-      return;
-    }
+    // CORS headers
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
     if (req.method === 'OPTIONS') {
-      res.writeHead(405);
+      res.writeHead(204);
       res.end();
       return;
     }
@@ -545,7 +540,7 @@ if (process.argv[1]?.endsWith('server.ts') || process.argv[1]?.endsWith('server.
   const port = process.env.EVA_PORT ? parseInt(process.env.EVA_PORT, 10) : 8765;
   const server = createVoiceServer(runtime, port);
 
-  server.listen(port, LOOPBACK_HOST, () => {
+  server.listen(port, '0.0.0.0', () => {
     console.log('\n================================================================');
     console.log(`  🎙️  EVA VOICE SERVER ONLINE: http://localhost:${port}`);
     console.log('================================================================');

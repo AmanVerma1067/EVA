@@ -25,37 +25,6 @@ export const CAPABILITIES = [
 
 export type Capability = (typeof CAPABILITIES)[number];
 
-/** Which capability a tool needs. First match wins, so specific names come before their prefix. */
-const TOOL_CAPABILITY: Array<[string, Capability]> = [
-  ['terminal.', 'TERMINAL_EXECUTION'],
-  ['fs.write', 'FILESYSTEM_WRITE'],
-  ['git.commit', 'FILESYSTEM_WRITE'],
-  ['dev.self_healing_refactor', 'FILESYSTEM_WRITE'],
-  ['fs.', 'FILESYSTEM_READ'],
-  ['git.', 'FILESYSTEM_READ'],
-  ['context.', 'FILESYSTEM_READ'],
-  ['code.', 'FILESYSTEM_READ'],
-  ['pragmatic.', 'FILESYSTEM_READ'],
-  ['quality.', 'FILESYSTEM_READ'],
-  ['screen.', 'SCREEN_CAPTURE'],
-  ['keyboard.', 'INPUT_CONTROL'],
-  ['mouse.', 'INPUT_CONTROL'],
-  ['browser.read_page', 'NETWORK_ACCESS'],
-  ['browser.', 'BROWSER_CONTROL'],
-  ['claude.', 'AI_PROVIDER_ACCESS'],
-  ['inference.', 'AI_PROVIDER_ACCESS'],
-  ['whatsapp.', 'EXTERNAL_COMMUNICATION'],
-  ['app.', 'APPLICATION_CONTROL'],
-  ['window.', 'APPLICATION_CONTROL'],
-  ['vscode.', 'APPLICATION_CONTROL'],
-  ['reminders.', 'APPLICATION_CONTROL'],
-  ['system.', 'SYSTEM_INFO'],
-];
-
-export function capabilityForTool(toolName: string): Capability | undefined {
-  return TOOL_CAPABILITY.find(([prefix]) => toolName.startsWith(prefix))?.[1];
-}
-
 export type PermissionState = 'REQUESTED' | 'GRANTED' | 'DENIED' | 'TEMPORARY' | 'REVOKED';
 
 export interface PermissionRecord {

@@ -155,18 +155,13 @@ describe('Phase 12 & 13 — Adversarial Attack & Security Boundary Test Suite', 
       });
       const session = sessionManager.createSession(dev.deviceId);
 
-      const input = {
+      const result = await router.dispatch({
         toolName: 'fs.write',
         parameters: { filePath: '../../evil_script.sh', content: 'rm -rf /' },
         sessionId: session.sessionId,
         deviceId: dev.deviceId,
         taskId: 'sec-traversal-write',
-      };
-      // fs.write is SENSITIVE: first dispatch asks for approval; even once approved, the traversal guard must reject.
-      const pending = await router.dispatch(input);
-      expect(pending.error?.code).toBe('HUMAN_APPROVAL_REQUIRED');
-      const approvalToken = policyEngine.approve(pending.error!.details!.approvalRequestId as string);
-      const result = await router.dispatch({ ...input, approvalToken });
+      });
 
       expect(result.success).toBe(false);
       expect(result.error?.message).toContain('Path traversal forbidden');

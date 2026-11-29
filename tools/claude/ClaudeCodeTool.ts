@@ -10,87 +10,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { ToolContract, ToolResult, VerificationResult, ExecutionContext, RiskLevel } from '../../core/tools/ToolContract.js';
-import { classifyTask, modelFor, routeTask, runWithFallback, type Tier } from '../../core/providers/ModelRouting.js';
-import { formatStreamLine, parseClaudeStream } from '../../core/evaluation/ClaudeStream.js';
 import { resolveDesktopProjectPath, launchInVSCodeTerminal } from '../developer/VSCodeTool.js';
 
 const execFileAsync = promisify(execFile);
-
-/** POSIX single-quote escaping: nothing inside is expanded by the shell. */
-export function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-/** Model routing facts recorded on every worker result. */
-export interface RoutedModelInfo {
-  requestedModel: string;
-  servedModel: string;
-  tier: Tier;
-  reasons: string[];
-}
-
-/** Injected runners return plain text (the answer) or the raw stream-json stdout of `claude -p --output-format stream-json --verbose`. */
-export type TextRunner = (projectPath: string, prompt: string, model: string) => Promise<string>;
-
-export interface RunUsage { tokensTotal: number; costUsd: number; timeMs: number }
-
-
-/** One readable progress line per stream event: assistant text as text, each tool_use as `→ Tool target`. */
-
-/** Runs `claude -p` in stream-json mode, printing a live progress view, and returns the raw stdout for parseClaudeStream. */
-async function execClaudeStream(args: string[], cwd: string, signal: AbortSignal | undefined, maxBuffer: number, banner: string): Promise<string> {
-  const claudeCli = await findClaudeCli();
-  process.stdout.write(banner);
-  const child = execFile(claudeCli, [...args, '--output-format', 'stream-json', '--verbose'], { cwd, signal, maxBuffer });
-  child.stdin?.end();
-  const stdout = await new Promise<string>((resolve, reject) => {
-    let out = '';
-    let err = '';
-    let pending = '';
-    child.stdout?.on('data', (d) => {
-      out += d;
-      pending += d;
-      const lines = pending.split('\n');
-      pending = lines.pop() ?? '';
-      for (const l of lines) process.stdout.write(formatStreamLine(l));
-    });
-    child.stderr?.on('data', (d) => {
-      err += d;
-      process.stdout.write(d);
-    });
-    child.on('close', (code) => (code === 0 || out.length > 0 ? resolve(out) : reject(new Error(err || `Claude exited with code ${code}`))));
-    child.on('error', reject);
-  });
-  process.stdout.write('\n');
-  return stdout;
-}
-
-/** Plain text is the answer; stream-json is parsed. Failed runs throw so the fallback chain can move on (model unavailable) or stop. */
-function interpretRun(raw: string): { answer: string; usage?: RunUsage; model?: string } {
-  if (!raw.trimStart().startsWith('{"type"')) return { answer: raw.trim() };
-  const r = parseClaudeStream(raw);
-  if (r.authError) throw new Error('Claude Code is not logged in: run `claude`, then `/login`, and retry.');
-  if (!r.valid) throw new Error(r.invalidReason);
-  return {
-    answer: r.answer.trim(),
-    usage: { tokensTotal: r.tokensTotal, costUsd: r.costUsd, timeMs: r.timeMs },
-    ...(r.fingerprint.model !== 'unknown' ? { model: r.fingerprint.model } : {}),
-  };
-}
-
-/** Runs the worker down the model fallback chain; a model-unavailable run error moves to the next model. */
-async function runRouted(route: { model: string; fallbacks: string[]; tier: Tier; reasons: string[] }, run: (model: string) => Promise<string>): Promise<{ output: string; usage?: RunUsage; info: RoutedModelInfo }> {
-  const { value, servedModel } = await runWithFallback([route.model, ...route.fallbacks], async (m) => interpretRun(await run(m)));
-  return { output: value.answer, ...(value.usage ? { usage: value.usage } : {}), info: { requestedModel: route.model, servedModel: value.model ?? servedModel, tier: route.tier, reasons: route.reasons } };
-}
-
-/** Review is never small: heavy when the focus hits a heavy rule, else medium. */
-function routeReview(focus: string | undefined) {
-  const c = classifyTask(focus ?? '');
-  const tier: Tier = c.tier === 'heavy' ? 'heavy' : 'medium';
-  const reasons = focus ? [...c.reasons, `review floor: ${tier}`] : ['no focus: whole-project review defaults to medium'];
-  return { ...modelFor({ role: 'worker', tier }), tier, reasons };
-}
 
 export const CLAUDE_LIMIT_REGEX = /hit your (?:weekly|daily|usage) limit|rate limit|usage limit|exceeded your (?:current|quota)|credit balance is too low|resets [a-zA-Z]+ \d+/i;
 
@@ -144,11 +66,6 @@ export const ClaudeReviewOutputSchema = z.object({
   projectPath: z.string(),
   outputChars: z.number(),
   launchedInTerminal: z.boolean().optional(),
-  requestedModel: z.string().optional(),
-  servedModel: z.string().optional(),
-  tier: z.enum(['small', 'medium', 'heavy']).optional(),
-  reasons: z.array(z.string()).optional(),
-  usage: z.object({ tokensTotal: z.number(), costUsd: z.number(), timeMs: z.number() }).optional(),
 });
 
 export type ClaudeReviewInput = z.infer<typeof ClaudeReviewInputSchema>;
@@ -158,15 +75,15 @@ export class ClaudeReviewTool implements ToolContract<ClaudeReviewInput, ClaudeR
   public readonly name = 'claude.review_project';
   public readonly version = '1.0.0';
   public readonly description = 'Uses Claude Code CLI to analyze and review a project codebase';
-  public readonly riskLevel: RiskLevel = 'SENSITIVE';
+  public readonly riskLevel: RiskLevel = 'NORMAL';
   public readonly timeoutMs = 60000; // 60s timeout for code review
 
   public readonly inputSchema = ClaudeReviewInputSchema;
   public readonly outputSchema = ClaudeReviewOutputSchema;
 
-  private runner?: TextRunner;
+  private runner?: (projectPath: string, prompt: string) => Promise<string>;
 
-  constructor(options?: { runner?: TextRunner }) {
+  constructor(options?: { runner?: (projectPath: string, prompt: string) => Promise<string> }) {
     this.runner = options?.runner;
   }
 
@@ -174,12 +91,11 @@ export class ClaudeReviewTool implements ToolContract<ClaudeReviewInput, ClaudeR
     const startTime = Date.now();
     const targetDir = resolveDesktopProjectPath(params.projectPath, ctx.workspaceRoot);
     const focusDirective = params.focus ? ` Focus specifically on: ${params.focus}.` : '';
-    const route = routeReview(params.focus);
     const reviewPrompt = `Perform a concise code review of this project. Evaluate code architecture, test coverage, and security.${focusDirective}`;
 
     try {
       if (params.runInVSCodeTerminal) {
-        await launchInVSCodeTerminal(`claude -p ${shellQuote(reviewPrompt)} --model ${shellQuote(route.model)}`, targetDir);
+        await launchInVSCodeTerminal(`claude -p "${reviewPrompt.replace(/"/g, '\\"')}"`, targetDir);
         return {
           success: true,
           data: {
@@ -193,11 +109,47 @@ export class ClaudeReviewTool implements ToolContract<ClaudeReviewInput, ClaudeR
         };
       }
 
-      const { output, usage, info } = await runRouted(route, (m) =>
-        this.runner
-          ? this.runner(targetDir, reviewPrompt, m)
-          : execClaudeStream(['-p', reviewPrompt, '--no-session-persistence', '--model', m], targetDir, ctx.abortSignal, 2 * 1024 * 1024, `\n🤖 [Claude Code] Starting automated review on '${targetDir}' (model ${m})...\n`),
-      );
+      let output = '';
+
+      if (this.runner) {
+        output = await this.runner(targetDir, reviewPrompt);
+      } else {
+        const claudeCli = await findClaudeCli();
+        process.stdout.write(`\n🤖 [Claude Code] Starting automated review on '${targetDir}'...\n`);
+        const child = execFile(
+          claudeCli,
+          ['-p', reviewPrompt, '--no-session-persistence'],
+          {
+            cwd: targetDir,
+            signal: ctx.abortSignal,
+            maxBuffer: 2 * 1024 * 1024, // 2MB
+          }
+        );
+        child.stdin?.end();
+
+        const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+          let out = '';
+          let err = '';
+          child.stdout?.on('data', (d) => {
+            out += d;
+            process.stdout.write(d); // Live streaming continuous feedback
+          });
+          child.stderr?.on('data', (d) => {
+            err += d;
+            process.stdout.write(d);
+          });
+          child.on('close', (code) => {
+            if (code === 0 || out.length > 0) {
+              resolve({ stdout: out, stderr: err });
+            } else {
+              reject(new Error(err || `Claude exited with code ${code}`));
+            }
+          });
+          child.on('error', reject);
+        });
+        output = stdout.trim() || stderr.trim();
+        process.stdout.write('\n');
+      }
 
       const isLimitReached = CLAUDE_LIMIT_REGEX.test(output);
       const summary = output.length > 2000 ? output.substring(0, 2000) + '\n...[Review Truncated]' : output;
@@ -210,8 +162,6 @@ export class ClaudeReviewTool implements ToolContract<ClaudeReviewInput, ClaudeR
           projectPath: targetDir,
           outputChars: output.length,
           launchedInTerminal: false,
-          ...info,
-          ...(usage ? { usage } : {}),
         },
         metrics: { durationMs: Date.now() - startTime, timestamp: startTime },
       };
@@ -267,11 +217,6 @@ export const ClaudeTaskOutputSchema = z.object({
   resultText: z.string(),
   projectPath: z.string(),
   launchedInTerminal: z.boolean().optional(),
-  requestedModel: z.string().optional(),
-  servedModel: z.string().optional(),
-  tier: z.enum(['small', 'medium', 'heavy']).optional(),
-  reasons: z.array(z.string()).optional(),
-  usage: z.object({ tokensTotal: z.number(), costUsd: z.number(), timeMs: z.number() }).optional(),
 });
 
 export type ClaudeTaskInput = z.infer<typeof ClaudeTaskInputSchema>;
@@ -281,26 +226,25 @@ export class ClaudeTaskTool implements ToolContract<ClaudeTaskInput, ClaudeTaskO
   public readonly name = 'claude.complete_task';
   public readonly version = '1.0.0';
   public readonly description = 'Executes a coding, refactoring, or maintenance task using Claude Code';
-  public readonly riskLevel: RiskLevel = 'SENSITIVE';
+  public readonly riskLevel: RiskLevel = 'NORMAL';
   public readonly timeoutMs = 90000; // 90s for tasks
 
   public readonly inputSchema = ClaudeTaskInputSchema;
   public readonly outputSchema = ClaudeTaskOutputSchema;
 
-  private runner?: TextRunner;
+  private runner?: (projectPath: string, taskPrompt: string) => Promise<string>;
 
-  constructor(options?: { runner?: TextRunner }) {
+  constructor(options?: { runner?: (projectPath: string, taskPrompt: string) => Promise<string> }) {
     this.runner = options?.runner;
   }
 
   public async execute(params: ClaudeTaskInput, ctx: ExecutionContext): Promise<ToolResult<ClaudeTaskOutput>> {
     const startTime = Date.now();
     const targetDir = resolveDesktopProjectPath(params.projectPath, ctx.workspaceRoot);
-    const route = routeTask(params.taskPrompt, { role: 'worker' });
 
     try {
       if (params.runInVSCodeTerminal) {
-        await launchInVSCodeTerminal(`claude -p ${shellQuote(params.taskPrompt)} --model ${shellQuote(route.model)}`, targetDir);
+        await launchInVSCodeTerminal(`claude -p "${params.taskPrompt.replace(/"/g, '\\"')}"`, targetDir);
         return {
           success: true,
           data: {
@@ -314,11 +258,47 @@ export class ClaudeTaskTool implements ToolContract<ClaudeTaskInput, ClaudeTaskO
         };
       }
 
-      const { output, usage, info } = await runRouted(route, (m) =>
-        this.runner
-          ? this.runner(targetDir, params.taskPrompt, m)
-          : execClaudeStream(['-p', params.taskPrompt, '--permission-mode', 'auto', '--model', m], targetDir, ctx.abortSignal, 4 * 1024 * 1024, `\n🤖 [Claude Code] Executing task on '${targetDir}' (model ${m}): "${params.taskPrompt}"...\n`),
-      );
+      let output = '';
+
+      if (this.runner) {
+        output = await this.runner(targetDir, params.taskPrompt);
+      } else {
+        const claudeCli = await findClaudeCli();
+        process.stdout.write(`\n🤖 [Claude Code] Executing task on '${targetDir}': "${params.taskPrompt}"...\n`);
+        const child = execFile(
+          claudeCli,
+          ['-p', params.taskPrompt, '--permission-mode', 'auto'],
+          {
+            cwd: targetDir,
+            signal: ctx.abortSignal,
+            maxBuffer: 4 * 1024 * 1024,
+          }
+        );
+        child.stdin?.end();
+
+        const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+          let out = '';
+          let err = '';
+          child.stdout?.on('data', (d) => {
+            out += d;
+            process.stdout.write(d); // Live streaming continuous feedback
+          });
+          child.stderr?.on('data', (d) => {
+            err += d;
+            process.stdout.write(d);
+          });
+          child.on('close', (code) => {
+            if (code === 0 || out.length > 0) {
+              resolve({ stdout: out, stderr: err });
+            } else {
+              reject(new Error(err || `Claude exited with code ${code}`));
+            }
+          });
+          child.on('error', reject);
+        });
+        output = stdout.trim() || stderr.trim();
+        process.stdout.write('\n');
+      }
 
       const isLimitReached = CLAUDE_LIMIT_REGEX.test(output);
 
@@ -330,8 +310,6 @@ export class ClaudeTaskTool implements ToolContract<ClaudeTaskInput, ClaudeTaskO
           resultText: output || 'Task completed successfully by Claude Code.',
           projectPath: targetDir,
           launchedInTerminal: false,
-          ...info,
-          ...(usage ? { usage } : {}),
         },
         metrics: { durationMs: Date.now() - startTime, timestamp: startTime },
       };
@@ -371,5 +349,3 @@ export class ClaudeTaskTool implements ToolContract<ClaudeTaskInput, ClaudeTaskO
     };
   }
 }
-
-export { formatStreamLine };

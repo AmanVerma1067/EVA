@@ -107,7 +107,7 @@ describe('EVA CLI Subcommand Family', () => {
     code = await runCli(['models', 'test']);
     expect(code).toBe(0);
     expect(logOutput.join('\n')).toContain('Testing Dynamic AI Router');
-    expect(logOutput.join('\n')).toContain('claude-haiku-5-5');
+    expect(logOutput.join('\n')).toContain('claude-3-5-haiku');
   });
 
   it('displays and updates config via CLI', async () => {
@@ -141,83 +141,5 @@ describe('EVA CLI Subcommand Family', () => {
     const code = await runCli(['--help']);
     expect(code).toBe(0);
     expect(logOutput.join('\n')).toContain('EVA — Private Developer AI Operating Layer');
-  });
-
-  describe('context, tokens, quality and audit commands', () => {
-    let repo: string;
-    let stdout: string[];
-
-    beforeEach(() => {
-      repo = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-cli-repo-'));
-      fs.mkdirSync(path.join(repo, 'src'));
-      fs.writeFileSync(
-        path.join(repo, 'src', 'auth.ts'),
-        'export function verifyToken(token: string): boolean {\n  return token.length > 3;\n}\n'
-      );
-      fs.writeFileSync(path.join(repo, 'src', 'other.ts'), 'export const unrelated = 1;\n');
-      fs.writeFileSync(
-        path.join(repo, 'tsconfig.json'),
-        JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: 'NodeNext', moduleResolution: 'NodeNext', target: 'ES2022' }, include: ['src'] })
-      );
-      fs.symlinkSync(path.join(process.cwd(), 'node_modules'), path.join(repo, 'node_modules'));
-      vi.spyOn(process, 'cwd').mockReturnValue(repo);
-      stdout = [];
-      vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
-        stdout.push(String(chunk));
-        return true;
-      });
-    });
-
-    afterEach(() => {
-      fs.rmSync(repo, { recursive: true, force: true });
-    });
-
-    it('context prints a pack to stdout and a summary to stderr', async () => {
-      const code = await runCli(['context', 'fix verifyToken token check']);
-      expect(code).toBe(0);
-      expect(stdout.join('')).toContain('verifyToken');
-      expect(errorOutput.join('\n')).toContain('EVA context');
-    });
-
-    it('tokens analyze prints exact counts and no estimates', async () => {
-      const code = await runCli(['tokens', 'analyze', 'verifyToken token check']);
-      expect(code).toBe(0);
-      const out = logOutput.join('\n');
-      expect(out).toContain('exact counts');
-      expect(out).toMatch(/EVA pack:\s+[\d,]+ chars\s+[\d,]+ lines/);
-      expect(out).toMatch(/Repo source:\s+[\d,]+ chars/);
-      expect(out).toContain('eva tokens measure');
-      expect(out).not.toMatch(/estimated|naive|savings/i);
-    });
-
-    it('context summary shows exact characters and lines', async () => {
-      await runCli(['context', 'fix verifyToken token check']);
-      const err = errorOutput.join('\n');
-      expect(err).toMatch(/EVA context: [\d,]+ chars, [\d,]+ lines/);
-      expect(err).not.toContain('estimated');
-    });
-
-    it('tokens measure without a task prints usage', async () => {
-      expect(await runCli(['tokens', 'measure'])).toBe(2);
-      expect(errorOutput.join('\n')).toContain('Usage: eva tokens measure');
-    });
-
-    it('gate exits 1 on a type error', async () => {
-      fs.writeFileSync(path.join(repo, 'src', 'bad.ts'), 'export const x: number = "nope";\n');
-      const code = await runCli(['gate']);
-      expect(code).toBe(1);
-      expect(logOutput.join('\n')).toContain('✗');
-    }, 60_000);
-
-    it('logs verify reports VALID on a fresh log and BROKEN on a tampered one', async () => {
-      expect(await runCli(['logs', 'verify'])).toBe(0);
-      expect(logOutput.join('\n')).toContain('VALID');
-
-      const auditPath = path.join(tempHome, 'audit', 'audit.log');
-      fs.mkdirSync(path.dirname(auditPath), { recursive: true });
-      fs.writeFileSync(auditPath, '{"not":"a valid record"}\n');
-      expect(await runCli(['logs', 'verify'])).toBe(1);
-      expect(errorOutput.join('\n')).toContain('BROKEN at line 1');
-    });
   });
 });

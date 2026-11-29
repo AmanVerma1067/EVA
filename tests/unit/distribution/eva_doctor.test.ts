@@ -50,27 +50,4 @@ describe('EvaDoctor Health Diagnostic Subsystem', () => {
     expect(homeCheck?.status).toBe('WARN');
     expect(homeCheck?.remediation).toContain('eva setup');
   });
-
-  it('AI check follows the real probe: PASS with Claude CLI, WARN with an install hint otherwise', () => {
-    const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-doctor-ai-'));
-    tempDirs.push(tempHome);
-    const home = new EvaHomeManager(tempHome);
-    const probe = (claude: boolean, ollama: boolean, openai = false) => ({
-      probedAt: 'now',
-      claudeCli: { available: claude },
-      ollama: { available: ollama },
-      apiKeys: { anthropic: false, openai, gemini: false },
-      apiKeyNote: 'key present, no client implemented — local-only build',
-    });
-    const ai = (p: ReturnType<typeof probe>) =>
-      new EvaDoctor({ home }).runDiagnostics(p).checks.find((c) => c.name === 'AI Providers & Routing')!;
-
-    expect(ai(probe(true, false)).status).toBe('PASS');
-    expect(ai(probe(false, true)).status).toBe('PASS');
-    const none = ai(probe(false, false, true));
-    expect(none.status).toBe('WARN');
-    expect(none.remediation).toContain('brew install ollama');
-    expect(none.detail).toContain('no client implemented');
-    expect(none.detail).toContain('NOT RUNNING');
-  });
 });

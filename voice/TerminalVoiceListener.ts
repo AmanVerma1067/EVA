@@ -6,12 +6,18 @@
 
 import { spawn, execSync, ChildProcess } from 'node:child_process';
 import * as path from 'node:path';
-import { PACKAGE_ROOT } from '../core/distribution/packageRoot.js';
 import * as fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { rootLogger } from '../core/logger/Logger.js';
 
 export function resolvePackageRoot(): string {
-  return PACKAGE_ROOT;
+  try {
+    const filename = fileURLToPath(import.meta.url);
+    const dirname = path.dirname(filename);
+    return path.resolve(dirname, '..');
+  } catch {
+    return process.cwd();
+  }
 }
 
 export function getDefaultVoiceBinaryPath(): string {

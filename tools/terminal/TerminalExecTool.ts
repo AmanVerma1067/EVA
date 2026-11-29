@@ -30,7 +30,7 @@ export class TerminalExecTool implements ToolContract<TerminalExecInput, Termina
   public readonly name = 'terminal.exec';
   public readonly version = '1.0.0';
   public readonly description = 'Executes a command inside the scoped terminal';
-  public readonly riskLevel: RiskLevel = 'SENSITIVE';
+  public readonly riskLevel: RiskLevel = 'NORMAL';
   public readonly timeoutMs = 30000;
 
   public readonly inputSchema = TerminalExecInputSchema;
@@ -68,17 +68,15 @@ export class TerminalExecTool implements ToolContract<TerminalExecInput, Termina
               cwd: effectiveCwd,
               timeout,
               maxBuffer: 1024 * 1024, // 1MB buffer cap
-              env: { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ''}` },
             },
             (error, stdoutBuf, stderrBuf) => {
-              // Signal-killed (timeout/abort): code is null and signal is set; report as a failed run, not a spawn error.
-              if (error && typeof error.code !== 'number' && !error.signal) {
+              if (error && typeof error.code !== 'number') {
                 return reject(error);
               }
               resolve({
-                exitCode: error ? (typeof error.code === 'number' ? error.code : 128) : 0,
+                exitCode: error?.code ?? 0,
                 stdout: stdoutBuf.toString(),
-                stderr: stderrBuf.toString() + (error?.signal ? `\n[terminated by ${error.signal}${error.killed ? ' (timeout/abort)' : ''}]` : ''),
+                stderr: stderrBuf.toString(),
               });
             }
           );

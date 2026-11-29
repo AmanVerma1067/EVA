@@ -8,8 +8,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ToolContract, ToolResult, VerificationResult, ExecutionContext, RiskLevel } from '../../core/tools/ToolContract.js';
 
-import { escapeAppleScriptString } from '../macos/appleScript.js';
-
 const execFileAsync = promisify(execFile);
 
 export const APP_NAME_MAP: Record<string, string> = {
@@ -70,30 +68,44 @@ export const APP_TO_PROCESS_NAMES: Record<string, string[]> = {
   'antigravity': ['Antigravity', 'Electron', 'com.google.antigravity'],
 };
 
-export type CommandRunner = (cmd: string, args: string[], signal?: AbortSignal) => Promise<string>;
+export async function findMacAppPids(appName: string, abortSignal?: AbortSignal): Promise<number[]> {
+  const lower = appName.toLowerCase().trim();
+  const processNames = APP_TO_PROCESS_NAMES[lower] || [appName];
 
-const defaultRunner: CommandRunner = async (cmd, args, signal) => (await execFileAsync(cmd, args, { signal })).stdout;
-
-const parsePids = (out: string, sep: RegExp): number[] =>
-  out.split(sep).map((s) => parseInt(s.trim(), 10)).filter((n) => !isNaN(n));
-
-export async function findMacAppPids(appName: string, abortSignal?: AbortSignal, run: CommandRunner = defaultRunner): Promise<number[]> {
-  const processNames = APP_TO_PROCESS_NAMES[appName.toLowerCase().trim()] || [appName];
-
-  // 1. Exact process name match (pgrep -x; exit 1 = not found)
+  // 1. Check exact process names using pgrep -x
   for (const pName of processNames) {
     try {
-      const pids = parsePids(await run('pgrep', ['-x', pName], abortSignal), /\n/);
+      const { stdout } = await execFileAsync('pgrep', ['-x', pName], { signal: abortSignal });
+      const pids = stdout
+        .split('\n')
+        .map((l) => parseInt(l.trim(), 10))
+        .filter((n) => !isNaN(n));
+      if (pids.length > 0) return pids;
+    } catch {
+      // Exit 1 means process not found
+    }
+  }
+
+  // 2. Check full command line or fuzzy via pgrep -fi
+  for (const pName of processNames) {
+    try {
+      const { stdout } = await execFileAsync('pgrep', ['-fi', pName], { signal: abortSignal });
+      const pids = stdout
+        .split('\n')
+        .map((l) => parseInt(l.trim(), 10))
+        .filter((n) => !isNaN(n));
       if (pids.length > 0) return pids;
     } catch {}
   }
 
-  // 2. System Events by exact process / displayed name. No fuzzy command-line matching:
-  //    it matches unrelated processes (e.g. any path containing "code").
+  // 3. Check via macOS System Events
   try {
-    const names = [...new Set([appName, ...processNames])].map((n) => `"${escapeAppleScriptString(n)}"`).join(', ');
-    const script = `tell application "System Events" to get unix id of every process whose name is in {${names}} or displayed name is in {${names}}`;
-    const pids = parsePids(await run('osascript', ['-e', script], abortSignal), /,/);
+    const script = `tell application "System Events" to get unix id of every process whose name is "${appName}" or displayed name is "${appName}"`;
+    const { stdout } = await execFileAsync('osascript', ['-e', script], { signal: abortSignal });
+    const pids = stdout
+      .split(',')
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((n) => !isNaN(n));
     if (pids.length > 0) return pids;
   } catch {}
 
